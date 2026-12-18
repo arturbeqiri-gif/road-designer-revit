@@ -84,7 +84,7 @@ public static class RoadGenerator
     {
         var material=new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().FirstOrDefault(m=>m.Name==mesh.Material);
         if(material!=null)return material.Id;
-        var id=Material.Create(doc,mesh.Material);((Material)doc.GetElement(id)).Color=mesh.Type==ComponentType.TrafficLane?new Color(65,68,72):new Color(175,180,185);return id;
+        var id=Material.Create(doc,mesh.Material);((Material)doc.GetElement(id)).Color=mesh.Type==ComponentType.Marking?new Color(250,250,250):mesh.Type==ComponentType.GreenStrip?new Color(95,153,85):mesh.Type==ComponentType.TrafficLane?new Color(65,68,72):new Color(175,180,185);return id;
     }
     static DirectShape CreateDirectShape(Document doc,RoadDefinition road,ComponentMesh mesh,ElementId materialId)
     {

@@ -24,6 +24,9 @@ public sealed class RoadDefinition
     public double StartingStation { get; set; }
     public HorizontalAlignment Alignment { get; set; } = new();
     public DesignProfile Profile { get; set; } = new();
+    public List<Corridor.Marking> Markings {get;set;}=[];
+    public double Spacing { get; set; } = 10;
+    public List<LocalSection> Controls { get; set; } = [];
     public TypicalSection Section { get; set; } = TypicalSection.Preset("Urban Road");
     public SamplingSettings Sampling { get; set; } = new();
     public List<GroundPoint> Ground { get; set; } = [];
@@ -52,7 +55,8 @@ public sealed class RoadDefinition
         Metric.RequireFinite(StartingStation, Origin.X, Origin.Y, Origin.Z, Sampling.Interval, Sampling.CurveInterval, Sampling.ChordTolerance, Sampling.ChunkLength);
         if (Sampling.Interval < 0.1 || Sampling.CurveInterval < 0.1 || Sampling.ChordTolerance < 0.001 || Sampling.ChunkLength < 1)
             throw new ArgumentException("Sampling intervals ≥ 0.1 m, chord tolerance ≥ 0.001 m and chunk length ≥ 1 m are required.");
-        Alignment.Validate(); Profile.Validate(Length); Section.Validate();
+        Alignment.Validate(); Profile.Validate(Length); Section.Validate(); Site.Validate(this);
+        foreach(var line in Markings)line.Validate(this);
         var cuts=JunctionCuts.OrderBy(c=>c.Start).ToList();
         for(int i=0;i<cuts.Count;i++){var c=cuts[i];Metric.RequireFinite(c.Start,c.End);if(c.JunctionId==Guid.Empty||c.Start<0||c.End>Length+1e-6||c.End-c.Start<0.01)throw new ArgumentException("Invalid intersection trim range.");if(i>0&&c.Start<cuts[i-1].End+0.01)throw new ArgumentException("Intersection approach zones overlap. Reduce setbacks or move the intersections farther apart.");}
     }

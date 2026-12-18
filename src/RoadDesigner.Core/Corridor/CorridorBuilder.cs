@@ -30,6 +30,17 @@ public static class CorridorBuilder
     {
         var values = new SortedSet<double> { 0, r.Length };
         foreach(var cut in r.JunctionCuts){values.Add(cut.Start);values.Add(cut.End);}
+        foreach(var p in r.Controls)
+        {
+            void Sample(double from,double to)
+            {
+                from=Math.Max(0,from);to=Math.Min(r.Length,to);
+                int n=p.Smooth?12:1;
+                for(int i=0;i<=n;i++)values.Add(from+(to-from)*i/n);
+            }
+            Sample(p.Start,p.Station-p.Half);
+            Sample(p.Station+p.Half,p.End);
+        }
         double start = 0;
         foreach (var s in r.Alignment.Segments)
         {
@@ -67,23 +78,26 @@ public static class CorridorBuilder
         var meshes = new List<ComponentMesh>();
         foreach (var (components, sign, side) in new[] { (r.Section.Left, 1, "Left"), (r.Section.Right, -1, "Right") })
         {
-            double offset = 0, height = 0;
+            double offset=0;
             foreach (var c in components)
             {
-                height += c.ElevationOffset;
+
+                bool Paved(int k)=>c.Type==ComponentType.GreenStrip&&r.Controls.Any(p=>p.Driveway&&p.Left==(sign==1)&&Math.Abs((stations[k]+stations[k+1])/2-p.Station)<p.Half);
                 int begin = 0;
                 while (begin < stations.Count - 1)
                 {
                     bool Blocked(int k)=>r.JunctionCuts.Any(cut=>(stations[k]+stations[k+1])/2>cut.Start-1e-8&&(stations[k]+stations[k+1])/2<cut.End+1e-8);
                     if(Blocked(begin)){begin++;continue;}
                     int end = begin + 1;
-                    while (end < stations.Count - 1 && stations[end] < stations[begin] + r.Sampling.ChunkLength - 1e-6&&!Blocked(end)) end++;
+                    while (end < stations.Count - 1 && stations[end] < stations[begin] + r.Sampling.ChunkLength - 1e-6&&!Blocked(end)&&Paved(begin)==Paved(end)) end++;
                     var mesh = new ComponentMesh { ComponentId=c.Id, Type=c.Type, Thickness=c.Thickness, Component = $"{side} {c.Type}", Material = c.Material, Start = stations[begin], End = stations[end] };
+                    if(Paved(begin)){mesh.Material="Road Designer - Driveway";mesh.Component=side+" driveway";mesh.Type=ComponentType.Shoulder;}
                     for (int i = begin; i <= end; i++)
                     {
                         double d = stations[i], z = r.Profile.ElevationAt(d);
                         var a = r.Alignment.Offset(d, sign * offset); var b = r.Alignment.Offset(d, sign * (offset + c.Width));
-                        double za = z + height, zb = za + c.Width * c.SlopePercent / 100;
+                        var (inner,outer)=Site.Heights(r,sign==1,c,d);
+                        double za=z+inner,zb=z+outer;
                         mesh.Vertices.AddRange([new(a.X,a.Y,za), new(b.X,b.Y,zb), new(b.X,b.Y,zb-c.Thickness), new(a.X,a.Y,za-c.Thickness)]);
                         if (i > begin)
                         {
@@ -101,9 +115,10 @@ public static class CorridorBuilder
                     if (mesh.Volume <= 1e-8) throw new ArgumentException("Degenerate corridor component.");
                     meshes.Add(mesh); begin = end;
                 }
-                offset += c.Width; height += c.Width * c.SlopePercent / 100;
+                offset+=c.Width;
             }
         }
+        foreach(var line in r.Markings)meshes.AddRange(line.Build(r,stations));
         return combineCarriageway?CarriagewayCombiner.Combine(r,meshes):meshes;
     }
     private static double Area(V3 a, V3 b, V3 c) => (b-a).Cross(c-a).Length / 2;

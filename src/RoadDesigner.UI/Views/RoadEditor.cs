@@ -4,6 +4,7 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using RoadDesigner.Core.Models;
+using RoadDesigner.Core.Corridor;
 using RoadDesigner.Core.CrossSection;
 using RoadDesigner.Core.Geometry;
 using RoadDesigner.Core.VerticalProfile;
@@ -21,6 +22,9 @@ public sealed class RoadEditor:Window
     public bool ReplaceAlignment { get; private set; }
     readonly bool libraryOnly;
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(10),Foreground=Brushes.DarkSlateGray};
+    readonly DataGrid lines=Grid();
+    readonly DataGrid controls=Grid();
+    readonly ComboBox stations=new(){Width=110,IsEditable=true,Margin=new(4)};
     readonly DataGrid profile=Grid(),left=Grid(),right=Grid();
     readonly ProfilePlot plot;
     readonly SectionPlot section;
@@ -51,7 +55,7 @@ public sealed class RoadEditor:Window
             alignment.Children.Add(new TextBlock{Text="Geometry output",Margin=new(5)});var mode=new ComboBox{ItemsSource=Enum.GetValues<GeometryMode>(),Width=300,Margin=new(5),HorizontalAlignment=HorizontalAlignment.Left};mode.SetBinding(ComboBox.SelectedItemProperty,new Binding("Road.GeometryMode"){Mode=BindingMode.TwoWay});alignment.Children.Add(mode);
             alignment.Children.Add(new TextBlock{Text="EditableFloors: native pavement/sidewalk slabs, with DirectShape curbs and fallback components. DirectShape: closed solids with clean plan outlines. Mode changes apply only when you press Apply to Revit.",Margin=new(5),TextWrapping=TextWrapping.Wrap});
             Button(alignment,"Draw / pick a replacement alignment",()=>{if(!CommitEdits())return;ReplaceAlignment=true;DialogResult=true;});
-            Button(alignment,"Reverse alignment and profile",()=>Change(()=>{var r=Model.Road;r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);}));
+            Button(alignment,"Reverse alignment and profile",()=>Change(()=>{var r=Model.Road;foreach(var p in r.Controls){p.Station=r.Length-p.Station;p.Left=!p.Left;(p.Before,p.After)=(p.After,p.Before);}foreach(var line in r.Markings){line.Phase=line.Dash-line.Phase-(line.End-line.Start);(line.Start,line.End)=(r.Length-line.End,r.Length-line.Start);line.Offset=-line.Offset;}r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);}));
             Button(alignment,"Allow regeneration of protected components",()=>Change(()=>Model.Road.PreservedComponentIds.Clear()));
             tabs.Items.Add(new TabItem{Header="Alignment & output",Content=alignment});
             var pp=new DockPanel();var bar=new WrapPanel();DockPanel.SetDock(bar,Dock.Top);pp.Children.Add(bar);
@@ -79,7 +83,62 @@ public sealed class RoadEditor:Window
         Button(sectionBar,"Mirror left → right",()=>Change(()=>{Model.Road.Section.Right=RoadJson.Clone(Model.Road.Section.Left);foreach(var c in Model.Road.Section.Right)c.Id=Guid.NewGuid();}));
         Button(sectionBar,"Undo",()=>Restore(false));Button(sectionBar,"Redo",()=>Restore(true));
         DockPanel.SetDock(section,Dock.Top);sp.Children.Add(section);var grids=new System.Windows.Controls.Grid();grids.ColumnDefinitions.Add(new());grids.ColumnDefinitions.Add(new());sp.Children.Add(grids);AddSectionGrid(grids,left,true);AddSectionGrid(grids,right,false);tabs.Items.Add(new TabItem{Header="Section library & editor",Content=sp});
-        if(!libraryOnly)tabs.Items.Add(new TabItem{Header="Plan / 3D preview",Content=preview});
+        if(!libraryOnly)
+        {
+            var work=new DockPanel();
+            var bar=new WrapPanel();
+            DockPanel.SetDock(bar,Dock.Top);work.Children.Add(bar);
+            bar.Children.Add(new TextBlock{Text="Spacing m",VerticalAlignment=VerticalAlignment.Center});
+            var spacing=new TextBox{Width=60,Margin=new(4)};
+            spacing.SetBinding(TextBox.TextProperty,Bind("Road.Spacing"));bar.Children.Add(spacing);
+            Button(bar,"Refresh stations",()=>Change(()=>{}));
+            bar.Children.Add(stations);
+            preview.StationPicked+=d=>{
+                stations.Text=d.ToString();
+                controls.SelectedItem=Model.Road.Controls.FirstOrDefault(p=>Math.Abs(p.Station-d)<.001);
+                if(controls.SelectedItem!=null)controls.ScrollIntoView(controls.SelectedItem);
+            };
+            var side=new CheckBox{Content="Left (off = right)",VerticalAlignment=VerticalAlignment.Center};
+            bar.Children.Add(side);
+            foreach(bool drive in new[]{false,true})
+                Button(bar,drive?"+ Driveway":"+ Slope",()=>Change(()=>{
+                    double d=double.Parse(stations.Text);
+                    var p=new LocalSection{Station=d,Left=side.IsChecked==true,Driveway=drive,Before=drive?1:20,After=drive?1:20};
+                    Model.Road.Controls.Add(p);
+                }));
+            Button(bar,"Remove selected",()=>Change(()=>{if(controls.SelectedItem is LocalSection p)Model.Road.Controls.Remove(p);}));
+            foreach(string key in new[]{"Station","Slope","Before","After","Width","Rise"})
+                controls.Columns.Add(new DataGridTextColumn{Header=key+(key=="Slope"?" %":" m"),Binding=Bind(key)});
+            foreach(string key in new[]{"Left","Driveway","Smooth"})
+                controls.Columns.Add(new DataGridCheckBoxColumn{Header=key,Binding=Bind(key)});
+            Hook(controls);controls.Height=145;DockPanel.SetDock(controls,Dock.Bottom);work.Children.Add(controls);
+            work.Children.Add(preview);
+            tabs.Items.Add(new TabItem{Header="Plan / 3D preview",Content=work});
+            var paint=new DockPanel();
+            var toolbar=new WrapPanel();
+            DockPanel.SetDock(toolbar,Dock.Top);paint.Children.Add(toolbar);
+            Button(toolbar,"Add white line",()=>Change(()=>Model.Road.Markings.Add(new(){End=Model.Road.Length})));
+            Button(toolbar,"Zebra at station",()=>Change(()=>{
+                var road=Model.Road;double start=double.Parse(stations.Text);
+                double Lane(List<SectionComponent> side)=>side.TakeWhile(c=>c.Type==ComponentType.TrafficLane).Sum(c=>c.Width);
+                double l=Lane(road.Section.Left),r=Lane(road.Section.Right);
+                road.Markings.Add(new(){Start=start,End=Math.Min(start+3,road.Length),Width=l+r-.2,Offset=(l-r)/2,Dash=.45,Gap=.45,Style=Pattern.Zebra});
+            }));
+            Button(toolbar,"Split at station",()=>Change(()=>{
+                if(lines.SelectedItem is not Marking m)return;
+                double d=double.Parse(stations.Text);
+                if(d<=m.Start+.05||d>=m.End-.05)throw new ArgumentException("Select an interior station in Plan / 3D.");
+                var next=RoadJson.Clone(m);next.Id=Guid.NewGuid();next.Phase+=d-m.Start;next.Start=d;m.End=d;
+                Model.Road.Markings.Add(next);
+            }));
+            Button(toolbar,"Remove",()=>Change(()=>{if(lines.SelectedItem is Marking m)Model.Road.Markings.Remove(m);}));
+            toolbar.Children.Add(new TextBlock{Text="Metres from axis start. Set station in Plan / 3D. Positive offset = left.",VerticalAlignment=VerticalAlignment.Center});
+            lines.Columns.Add(new DataGridComboBoxColumn{Header="Style",ItemsSource=Enum.GetValues<Pattern>(),SelectedItemBinding=Bind("Style")});
+            foreach(string key in new[]{"Start","End","Offset","Width","Dash","Gap","Phase","Material"})
+                lines.Columns.Add(new DataGridTextColumn{Header=key,Binding=Bind(key)});
+            Hook(lines);paint.Children.Add(lines);
+            tabs.Items.Add(new TabItem{Header="Markings",Content=paint});
+        }
         tabs.SelectedIndex=libraryOnly?0:tab=="Section"?2:tab=="Alignment"?0:tab=="Preview"?3:1;
         timer.Tick+=(_,_)=>{timer.Stop();if(!closed)Safe(UpdateVisuals);};
         Closed+=(_,_)=>{closed=true;timer.Stop();};
@@ -94,14 +153,27 @@ public sealed class RoadEditor:Window
         List<SectionComponent> Components()=>isLeft?Model.Road.Section.Left:Model.Road.Section.Right;
         Button(bar,isLeft?"Add left":"Add right",()=>Change(()=>Components().Add(new())));
         Button(bar,"Remove",()=>Change(()=>{if(grid.SelectedItem is SectionComponent c)Components().Remove(c);}));
+        Button(bar,"+ Gutter",()=>Change(()=>Site.Insert(Components(),true)));
+        Button(bar,"+ Green after curb",()=>Change(()=>Site.Insert(Components(),false)));
+        Button(bar,"+ Green after walk",()=>Change(()=>Site.Insert(Components(),false,true)));
         foreach(int delta in new[]{-1,1})Button(bar,delta<0?"Move in":"Move out",()=>Change(()=>{if(grid.SelectedItem is not SectionComponent c)return;var list=Components();int i=list.IndexOf(c),n=i+delta;if(n>=0&&n<list.Count){list.RemoveAt(i);list.Insert(n,c);}}));
-        grid.Columns.Add(new DataGridComboBoxColumn{Header="Component",ItemsSource=Enum.GetValues<ComponentType>(),SelectedItemBinding=Bind("Type")});
+        grid.Columns.Add(new DataGridComboBoxColumn{Header="Component",ItemsSource=Enum.GetValues<ComponentType>().Where(t=>t!=ComponentType.Marking),SelectedItemBinding=Bind("Type")});
         foreach(var (h,p) in new[]{("Width m","Width"),("Slope %","SlopePercent"),("Rise m","ElevationOffset"),("Thickness m","Thickness"),("Material","Material")})grid.Columns.Add(new DataGridTextColumn{Header=h,Binding=Bind(p)});
         Hook(grid);panel.Children.Add(grid);
     }
     void LoadPresets(){presets.ItemsSource=library.Load();presets.SelectedIndex=0;}
     void BindProfile(){var point=(profile.SelectedItem as ProfileRow)?.Point;rows=Model.Road.Profile.Points.Select(p=>new ProfileRow(Model.Road,p)).ToList();profile.ItemsSource=rows;profile.SelectedItem=rows.FirstOrDefault(r=>r.Point==point);}
-    void BindAll(){Model.Rebind();BindProfile();left.ItemsSource=Model.Road.Section.Left;right.ItemsSource=Model.Road.Section.Right;}
+    void BindAll(){Model.Rebind();BindProfile();left.ItemsSource=Model.Road.Section.Left;right.ItemsSource=Model.Road.Section.Right;
+        lines.ItemsSource=null;lines.ItemsSource=Model.Road.Markings;
+        controls.ItemsSource=null;controls.ItemsSource=Model.Road.Controls;
+        left.Items.Refresh();right.Items.Refresh();
+        var r=Model.Road;
+        if(!libraryOnly&&r.Spacing>=.1&&r.Length/r.Spacing<=10000){
+            var previous=stations.Text;
+            stations.ItemsSource=Enumerable.Range(0,(int)Math.Ceiling(r.Length/r.Spacing)).Select(i=>i*r.Spacing).Append(r.Length).ToArray();
+            stations.Text=previous.Length==0?"0":previous;
+        }
+    }
     public void QueueVisuals(){if(closed)return;timer.Stop();timer.Start();}
     // IMPORTANT: no Items.Refresh, collection replacement or row commits in this path.
     public void UpdateVisuals()
@@ -112,7 +184,7 @@ public sealed class RoadEditor:Window
     }
     public bool CommitEdits()
     {
-        foreach(var grid in new[]{profile,left,right})if(!grid.CommitEdit(DataGridEditingUnit.Cell,true)||!grid.CommitEdit(DataGridEditingUnit.Row,true)){status.Text="Finish or cancel the current cell edit first.";return false;}
+        foreach(var grid in new[]{profile,left,right,controls,lines})if(!grid.CommitEdit(DataGridEditingUnit.Cell,true)||!grid.CommitEdit(DataGridEditingUnit.Row,true)){status.Text="Finish or cancel the current cell edit first.";return false;}
         if(HasErrors(this)){status.Text="Correct invalid numeric entries before continuing.";return false;}return true;
     }
     void Change(Action action)=>Safe(()=>{if(!CommitEdits())return;Model.Checkpoint();action();BindAll();QueueVisuals();});

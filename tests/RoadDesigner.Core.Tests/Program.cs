@@ -11,6 +11,29 @@ void Test(string name,Action test){try{test();Console.WriteLine("PASS "+name);pa
 void Near(double a,double b,double eps=1e-7){if(Math.Abs(a-b)>eps)throw new Exception($"Expected {b}, got {a}");}
 void Reject(Action a){try{a();}catch(ArgumentException){return;}throw new Exception("Expected rejection");}
 RoadDefinition Road()=>new(){Alignment=new(){Segments=[new(){Start=new(0,0),End=new(200,0)}]},Profile=new(){Points=[new(){Station=0,Elevation=10},new(){Station=200,Elevation=12}]}};
+Test("Local slopes and driveway",()=>{
+    var r=Road();r.Section=TypicalSection.Preset("Urban Road");
+    var side=r.Section.Right;Site.Insert(side,true);Site.Insert(side,false);Site.Insert(side,false,true);
+    Near(side[1].Width,.5);Near(side[3].Width,.5);Near(side[^1].Width,.5);
+    r.Controls.Add(new(){Station=30,Slope=-5,Smooth=false});
+    r.Controls.Add(new(){Station=30,Driveway=true,Before=1,After=1});
+    r.Validate();
+    Near(Site.Heights(r,false,side[0],20).outer,-.035*side[0].Width);
+    Near(Site.Heights(r,false,side[0],30).outer,-.05*side[0].Width);
+    Near(Site.Heights(r,false,side[0],50).outer,-.02*side[0].Width);
+    Near(Site.Heights(r,false,side[2],30).inner-Site.Heights(r,false,side[1],30).outer,.02);
+    CorridorBuilder.Build(r);
+});
+Test("Split dash phase and closed paint solids",()=>{
+    var r=Road();r.Markings.Add(new(){Start=10,End=22,Style=Pattern.Dashed,Phase=1});
+    var paint=CorridorBuilder.Build(r).Where(m=>m.Type==ComponentType.Marking).ToList();
+    Near(paint.Count,3);Near(paint[0].End,12);Near(paint[1].Start,15);
+    Near(paint.Sum(m=>m.Volume),6*.12*.004);
+    foreach(var m in paint){
+        var edges=m.Faces.SelectMany(f=>new[]{(f.A,f.B),(f.B,f.C),(f.C,f.A)}).ToHashSet();
+        if(edges.Any(e=>!edges.Contains((e.Item2,e.Item1))))throw new Exception("Open paint mesh");
+    }
+});
 Test("Straight station and tangent",()=>{var r=Road();Near(r.Length,200);Near(r.Alignment.At(50).Point.X,50);Near(r.Alignment.At(20).Tangent.X,1);});
 Test("Circular arc and tangent",()=>{var a=new AlignmentSegment{Start=new(10,0),End=new(0,10),Center=new(0,0),Sweep=Math.PI/2};Near(a.Length,5*Math.PI);Near(a.At(a.Length/2).Point.X,Math.Sqrt(50));Near(a.At(a.Length).Tangent.X,-1);});
 Test("Left and right offsets",()=>{var r=Road();Near(r.Alignment.Offset(10,3).Y,3);Near(r.Alignment.Offset(10,-3).Y,-3);});

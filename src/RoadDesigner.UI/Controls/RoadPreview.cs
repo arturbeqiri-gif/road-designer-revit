@@ -11,6 +11,9 @@ namespace RoadDesigner.UI.Controls;
 public sealed class RoadPreview:DockPanel
 {
     public event Action? RefreshRequested;
+    public event Action<double>? StationPicked;
+    readonly Dictionary<GeometryModel3D,double> markers=new();
+    readonly CheckBox showSections=new(){Content="Profiles",VerticalAlignment=VerticalAlignment.Center};
     public int DisplayedMeshCount=>visual.Content is Model3DGroup group?group.Children.OfType<GeometryModel3D>().Count():0;
     public string PreviewMessage=>message.Text;
     readonly Viewport3D viewport=new(){ClipToBounds=true};
@@ -20,6 +23,7 @@ public sealed class RoadPreview:DockPanel
     readonly CheckBox terrainToggle=new(){Content="Existing terrain",IsChecked=true,VerticalAlignment=VerticalAlignment.Center,Margin=new(10)};
     Point3D target;double distance=100,yaw=-0.8,pitch=0.65;Point previous;bool orbit;
     RoadDefinition? road;IReadOnlyList<TerrainTriangle> terrain=[];bool showTerrain=true;
+    GeometryModel3D? cachedGround;
     bool fitted;
     List<ComponentMesh>? scene;
     V3 sceneFocus;double sceneDistance;
@@ -30,29 +34,75 @@ public sealed class RoadPreview:DockPanel
         Views.RoadEditor.Button(bar,"Refresh preview",()=>{if(RefreshRequested!=null){RefreshRequested();return;}if(road!=null)Update(road,terrain);else if(scene!=null)ShowScene(scene,sceneFocus,sceneDistance);});
         Views.RoadEditor.Button(bar,"Fit view",()=>Fit());Views.RoadEditor.Button(bar,"Plan",()=>{pitch=Math.PI/2-0.001;SetCamera();});Views.RoadEditor.Button(bar,"3D",()=>{pitch=0.65;SetCamera();});
         terrainToggle.Checked+=(_,_)=>{showTerrain=true;if(road!=null)Update(road,terrain);};terrainToggle.Unchecked+=(_,_)=>{showTerrain=false;if(road!=null)Update(road,terrain);};bar.Children.Add(terrainToggle);
+        bar.Children.Add(showSections);
+        showSections.Click+=(_,_)=>{if(road!=null)Update(road,terrain);};
+        viewport.PreviewMouseLeftButtonDown+=(_,e)=>{
+            if(VisualTreeHelper.HitTest(viewport,e.GetPosition(viewport)) is RayMeshGeometry3DHitTestResult hit&&
+               hit.ModelHit is GeometryModel3D model&&markers.TryGetValue(model,out double d))
+            {
+                StationPicked?.Invoke(d);e.Handled=true;
+            }
+        };
         SetDock(message,Dock.Bottom);Children.Add(message);viewport.Camera=camera;viewport.Children.Add(visual);Children.Add(viewport);
         viewport.MouseDown+=(_,e)=>{previous=e.GetPosition(this);orbit=true;viewport.CaptureMouse();};
         viewport.MouseUp+=(_,_)=>{orbit=false;viewport.ReleaseMouseCapture();};
-        viewport.MouseMove+=(_,e)=>{var p=e.GetPosition(this);if(orbit){if(e.RightButton==MouseButtonState.Pressed||e.MiddleButton==MouseButtonState.Pressed){double scale=distance/Math.Max(ActualWidth,100);target+=new Vector3D(-(p.X-previous.X)*scale,(p.Y-previous.Y)*scale,0);}else{yaw-=(p.X-previous.X)*0.008;pitch=Math.Clamp(pitch+(p.Y-previous.Y)*0.008,0.04,Math.PI/2-0.001);}SetCamera();}previous=p;};
+        viewport.MouseMove+=(_,e)=>{var p=e.GetPosition(this);if(orbit){if(e.RightButton==MouseButtonState.Pressed||e.MiddleButton==MouseButtonState.Pressed){double scale=distance/Math.Max(ActualWidth,100);var right=new Vector3D(-Math.Sin(yaw),Math.Cos(yaw),0);var up=Vector3D.CrossProduct(right,camera.LookDirection);up.Normalize();target+=((previous.X-p.X)*right+(p.Y-previous.Y)*up)*scale;}else{yaw-=(p.X-previous.X)*0.008;pitch=Math.Clamp(pitch+(p.Y-previous.Y)*0.008,0.04,Math.PI/2-0.001);}SetCamera();}previous=p;};
         viewport.MouseWheel+=(_,e)=>{distance=Math.Clamp(distance*(e.Delta>0?0.85:1/0.85),1,200000);SetCamera();};
     }
     public void Update(RoadDefinition definition,IReadOnlyList<TerrainTriangle>? ground=null)
     {
-        road=definition;scene=null;terrainToggle.Visibility=Visibility.Visible;if(ground!=null)terrain=ground;
+        road=definition;scene=null;terrainToggle.Visibility=Visibility.Visible;if(ground!=null&&!ReferenceEquals(ground,terrain)){terrain=ground;cachedGround=null;}
         try
         {
             var meshes=CorridorBuilder.Build(definition);var group=new Model3DGroup();group.Children.Add(new AmbientLight(Color.FromRgb(145,145,145)));group.Children.Add(new DirectionalLight(Colors.White,new(-0.4,-0.6,-1)));
             foreach(var m in meshes)
             {
                 var geometry=new MeshGeometry3D();foreach(var p in m.Vertices)geometry.Positions.Add(new(p.X,p.Y,p.Z));foreach(var f in m.Faces){geometry.TriangleIndices.Add(f.A);geometry.TriangleIndices.Add(f.B);geometry.TriangleIndices.Add(f.C);}
-                var brush=new SolidColorBrush(m.Type==Core.CrossSection.ComponentType.TrafficLane?Color.FromRgb(65,72,82):m.Type==Core.CrossSection.ComponentType.Curb?Color.FromRgb(210,212,215):Color.FromRgb(156,166,177));
+                var brush=new SolidColorBrush(m.Type==Core.CrossSection.ComponentType.Marking?Colors.White:m.Type==Core.CrossSection.ComponentType.GreenStrip?Color.FromRgb(95,153,85):m.Type==Core.CrossSection.ComponentType.TrafficLane?Color.FromRgb(65,72,82):m.Type==Core.CrossSection.ComponentType.Curb?Color.FromRgb(210,212,215):Color.FromRgb(156,166,177));
                 var material=new DiffuseMaterial(brush);group.Children.Add(new GeometryModel3D(geometry,material){BackMaterial=material});
             }
             if(showTerrain&&terrain.Count>0)
             {
+                if(cachedGround==null)
+                {
                 var geometry=new MeshGeometry3D();int stride=Math.Max(1,(int)Math.Ceiling(terrain.Count/25000d));
                 for(int i=0;i<terrain.Count;i+=stride){var t=terrain[i];foreach(var p in new[]{t.A,t.B,t.C}){geometry.TriangleIndices.Add(geometry.Positions.Count);geometry.Positions.Add(new(p.X,p.Y,p.Z));}}
-                var material=new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(95,130,165,100)));group.Children.Add(new GeometryModel3D(geometry,material){BackMaterial=material});
+                var material=new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(95,130,165,100)));cachedGround=new GeometryModel3D(geometry,material){BackMaterial=material};
+                cachedGround.Freeze();
+                }
+                group.Children.Add(cachedGround);
+            }
+            markers.Clear();
+            if(showSections.IsChecked==true)
+            {
+                var r=definition;
+                var edited=r.Controls.Select(c=>c.Station).ToHashSet();
+                var samples=Enumerable.Range(0,(int)Math.Ceiling(r.Length/r.Spacing)).Select(i=>i*r.Spacing).Append(r.Length).Union(edited);
+                foreach(double d in samples)
+                {
+                    var g=new MeshGeometry3D();
+                    foreach(bool left in new[]{true,false})
+                    {
+                        double offset=0;
+                        foreach(var c in left?r.Section.Left:r.Section.Right)
+                        {
+                            var (a,b)=Core.CrossSection.Site.Heights(r,left,c,d);
+                            int i=g.Positions.Count;
+                            foreach(double v in new[]{Math.Max(0,d-.06),Math.Min(r.Length,d+.06)})
+                            {
+                                var x=r.Alignment.Offset(v,left?offset:-offset);
+                                var y=r.Alignment.Offset(v,(left?1:-1)*(offset+c.Width));
+                                double z=r.Profile.ElevationAt(v)+.035;
+                                g.Positions.Add(new(x.X,x.Y,z+a));g.Positions.Add(new(y.X,y.Y,z+b));
+                            }
+                            foreach(int k in new[]{0,1,2,1,3,2})g.TriangleIndices.Add(i+k);
+                            offset+=c.Width;
+                        }
+                    }
+                    var mat=new EmissiveMaterial(edited.Contains(d)?Brushes.Orange:Brushes.DeepSkyBlue);
+                    var model=new GeometryModel3D(g,mat){BackMaterial=mat};model.Freeze();
+                    markers.Add(model,d);group.Children.Add(model);
+                }
             }
             visual.Content=group;
             int missingGround=definition.Ground.Count(p=>!p.IsAvailable);
