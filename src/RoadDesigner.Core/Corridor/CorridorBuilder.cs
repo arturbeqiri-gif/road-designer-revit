@@ -1,0 +1,110 @@
+using RoadDesigner.Core.Models;
+using RoadDesigner.Core.Geometry;
+using RoadDesigner.Core.CrossSection;
+namespace RoadDesigner.Core.Corridor;
+
+public sealed class ComponentMesh
+{
+    public Guid ComponentId { get; set; }
+    public ComponentType Type { get; set; }
+    public double Thickness { get; set; }
+    public bool HasVariableThickness { get; set; }
+    public List<Guid> SourceComponentIds { get; set; } = [];
+    public List<int> StartSectionIndices { get; set; } = [];
+    public List<int> EndSectionIndices { get; set; } = [];
+    public int PatchTopVertexCount { get; set; }
+    public List<int> PatchBoundary { get; set; } = [];
+    public string Component { get; set; } = "";
+    public string Material { get; set; } = "";
+    public double Start { get; set; }
+    public double End { get; set; }
+    public List<V3> Vertices { get; } = [];
+    public List<(int A, int B, int C)> Faces { get; } = [];
+    public double Volume => Math.Abs(Faces.Sum(f => Vertices[f.A].Dot(Vertices[f.B].Cross(Vertices[f.C])) / 6));
+    public double SurfaceArea { get; set; }
+    public IEnumerable<V3> SectionVertices(bool end)=>(end?EndSectionIndices:StartSectionIndices).Select(i=>Vertices[i]);
+}
+public static class CorridorBuilder
+{
+    public static List<double> Stations(RoadDefinition r)
+    {
+        var values = new SortedSet<double> { 0, r.Length };
+        foreach(var cut in r.JunctionCuts){values.Add(cut.Start);values.Add(cut.End);}
+        double start = 0;
+        foreach (var s in r.Alignment.Segments)
+        {
+            double step = s.IsArc ? Math.Min(r.Sampling.CurveInterval, Math.Sqrt(8 * s.Radius * r.Sampling.ChordTolerance)) : r.Sampling.Interval;
+            int n = (int)Math.Ceiling(s.Length / step);
+            if (n > 100000) throw new ArgumentException("Too many sampling stations.");
+            for (int i = 0; i <= n; i++) values.Add(start + s.Length * i / n);
+            start += s.Length;
+        }
+        foreach (var p in r.Profile.Points)
+        {
+            values.Add(p.Station);
+            if (p.CurveLength > 0)
+            {
+                int n = (int)Math.Ceiling(p.CurveLength / Math.Min(1, r.Sampling.CurveInterval));
+                for (int i = 0; i <= n; i++) values.Add(p.Station - p.CurveLength / 2 + p.CurveLength * i / n);
+            }
+        }
+        for (double d = r.Sampling.ChunkLength; d < r.Length; d += r.Sampling.ChunkLength) values.Add(d);
+        var result = new List<double>();
+        foreach (var v in values) if (result.Count == 0 || v - result[^1] > 0.0001) result.Add(v);
+        if (r.Length - result[^1] < 0.0001) result[^1] = r.Length;
+        return result;
+    }
+    public static List<ComponentMesh> Build(RoadDefinition r,bool combineCarriageway=true)
+    {
+        r.Validate(); var stations = Stations(r);
+        double width = Math.Max(r.Section.Left.Sum(c => c.Width), r.Section.Right.Sum(c => c.Width));
+        if (r.Alignment.Segments.Any(s => s.IsArc && s.Radius <= width + 0.1)) throw new ArgumentException("Road width exceeds the inside curve radius.");
+        foreach (double offset in new[] { -width, width })
+            for (int i = 0; i < stations.Count - 1; i++)
+                for (int j = i + 2; j < stations.Count - 1; j++)
+                    if (Alignment.HorizontalAlignment.Intersects(r.Alignment.Offset(stations[i], offset), r.Alignment.Offset(stations[i+1], offset), r.Alignment.Offset(stations[j], offset), r.Alignment.Offset(stations[j+1], offset)))
+                        throw new ArgumentException("Road offset self-intersection. Increase curve radius or reduce section width.");
+        var meshes = new List<ComponentMesh>();
+        foreach (var (components, sign, side) in new[] { (r.Section.Left, 1, "Left"), (r.Section.Right, -1, "Right") })
+        {
+            double offset = 0, height = 0;
+            foreach (var c in components)
+            {
+                height += c.ElevationOffset;
+                int begin = 0;
+                while (begin < stations.Count - 1)
+                {
+                    bool Blocked(int k)=>r.JunctionCuts.Any(cut=>(stations[k]+stations[k+1])/2>cut.Start-1e-8&&(stations[k]+stations[k+1])/2<cut.End+1e-8);
+                    if(Blocked(begin)){begin++;continue;}
+                    int end = begin + 1;
+                    while (end < stations.Count - 1 && stations[end] < stations[begin] + r.Sampling.ChunkLength - 1e-6&&!Blocked(end)) end++;
+                    var mesh = new ComponentMesh { ComponentId=c.Id, Type=c.Type, Thickness=c.Thickness, Component = $"{side} {c.Type}", Material = c.Material, Start = stations[begin], End = stations[end] };
+                    for (int i = begin; i <= end; i++)
+                    {
+                        double d = stations[i], z = r.Profile.ElevationAt(d);
+                        var a = r.Alignment.Offset(d, sign * offset); var b = r.Alignment.Offset(d, sign * (offset + c.Width));
+                        double za = z + height, zb = za + c.Width * c.SlopePercent / 100;
+                        mesh.Vertices.AddRange([new(a.X,a.Y,za), new(b.X,b.Y,zb), new(b.X,b.Y,zb-c.Thickness), new(a.X,a.Y,za-c.Thickness)]);
+                        if (i > begin)
+                        {
+                            int k = (i - begin) * 4;
+                            for (int q = 0; q < 4; q++)
+                            { int t = (q + 1) % 4; mesh.Faces.Add((k-4+q,k-4+t,k+t)); mesh.Faces.Add((k-4+q,k+t,k+q)); }
+                            mesh.SurfaceArea += Area(mesh.Vertices[k-4],mesh.Vertices[k-3],mesh.Vertices[k+1]) + Area(mesh.Vertices[k-4],mesh.Vertices[k+1],mesh.Vertices[k]);
+                        }
+                    }
+                    int last = mesh.Vertices.Count - 4;
+                    mesh.SourceComponentIds=[c.Id];mesh.StartSectionIndices=[0,1,2,3];mesh.EndSectionIndices=[last,last+1,last+2,last+3];
+                    mesh.Faces.AddRange([(0,2,1),(0,3,2),(last,last+1,last+2),(last,last+2,last+3)]);
+                    double signed = mesh.Faces.Sum(f => mesh.Vertices[f.A].Dot(mesh.Vertices[f.B].Cross(mesh.Vertices[f.C])));
+                    if (signed < 0) for (int i = 0; i < mesh.Faces.Count; i++) { var f = mesh.Faces[i]; mesh.Faces[i] = (f.A,f.C,f.B); }
+                    if (mesh.Volume <= 1e-8) throw new ArgumentException("Degenerate corridor component.");
+                    meshes.Add(mesh); begin = end;
+                }
+                offset += c.Width; height += c.Width * c.SlopePercent / 100;
+            }
+        }
+        return combineCarriageway?CarriagewayCombiner.Combine(r,meshes):meshes;
+    }
+    private static double Area(V3 a, V3 b, V3 c) => (b-a).Cross(c-a).Length / 2;
+}

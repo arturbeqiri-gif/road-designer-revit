@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <Configurations>Debug;Release;Revit2026;Revit2027</Configurations>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2027</RevitVersion>
+    <RevitVersion Condition="'$(Configuration)' == 'Revit2027'">2027</RevitVersion>
+    <RevitVersion Condition="'$(Configuration)' == 'Revit2026'">2026</RevitVersion>
+    <RevitApiPath Condition="'$(RevitApiPath)' == ''">C:\Program Files\Autodesk\Revit $(RevitVersion)</RevitApiPath>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

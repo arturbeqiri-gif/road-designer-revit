@@ -1,0 +1,85 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using System.IO;
+using RoadDesigner.Core.Models;
+using RoadDesigner.Core.CrossSection;
+using RoadDesigner.UI.Views;
+using RoadDesigner.UI.Services;
+using RoadDesigner.UI.ViewModels;
+using RoadDesigner.Core.Junctions;
+
+static class Program
+{
+    [STAThread] static int Main()
+    {
+        int failed=0,passed=0;var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        void Test(string name,Action action){try{action();Console.WriteLine("PASS "+name);passed++;}catch(Exception ex){Console.WriteLine("FAIL "+name+": "+ex);failed++;}}
+        var road=new RoadDefinition{Alignment=new(){Segments=[new(){Start=new(0,0),End=new(100,0)}]},Profile=new(){Points=[new(){Station=0,Elevation=10},new(){Station=50,Elevation=12,CurveLength=20},new(){Station=100,Elevation=10}]},Ground=[new(){Station=0,Elevation=9},new(){Station=100,Elevation=11}]};
+        var window=new RoadEditor(road,"Section");window.Show();window.UpdateLayout();
+        IEnumerable<T> Children<T>(DependencyObject root) where T:DependencyObject{for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is T t)yield return t;foreach(var c in Children<T>(child))yield return c;}}
+        Test("Section editing retains active row while preview updates",()=>
+        {
+            var grid=Children<DataGrid>(window).First(g=>g.Items.OfType<SectionComponent>().Any());var item=(SectionComponent)grid.Items[0];var view=(IEditableCollectionView)grid.Items;
+            for(int i=0;i<20;i++){view.EditItem(item);item.Width=3.5+i*0.01;window.UpdateVisuals();window.UpdateLayout();if(!view.IsEditingItem)throw new Exception("Editor reset the active edit");view.CommitEdit();}
+        });
+        Test("Library stores independent snapshots",()=>
+        {
+            string path=Path.Combine(Path.GetTempPath(),"RoadDesigner-UI-test-"+Guid.NewGuid());var library=new SectionLibrary(path);var section=TypicalSection.Preset("Urban Road");library.Save("My urban section",section);section.Left[0].Width=9;var loaded=library.Load().Single(p=>p.Name=="My urban section");if(loaded.Section.Left[0].Width!=3.5)throw new Exception("Library shares mutable section");
+            library.Save("My urban section",TypicalSection.Preset("Rural Road"));if(library.Load().Count(p=>p.Name=="My urban section")!=1)throw new Exception("Duplicate preset");
+        });
+        Test("Source road remains unchanged before explicit apply",()=>{if(road.Section.Left[0].Width!=3.5||road.Profile.Points[1].Elevation!=12)throw new Exception("Source was mutated by preview");});
+        Test("Editor preserves both output modes",()=>{foreach(var mode in Enum.GetValues<GeometryMode>()){var copy=RoadJson.Clone(road);copy.GeometryMode=mode;var editor=new RoadEditor(copy,"Alignment");editor.Show();editor.UpdateLayout();var selector=Children<ComboBox>(editor).Single(c=>c.Items.OfType<GeometryMode>().Any());if(editor.Model.Road.GeometryMode!=mode||(GeometryMode)selector.SelectedItem!=mode)throw new Exception("Output mode was forced or unavailable");editor.Close();}});
+        var tab=Children<TabControl>(window).First();tab.SelectedIndex=1;window.UpdateLayout();
+        Test("Profile row edits do not replace table items",()=>{var grid=Children<DataGrid>(window).Single(g=>g.Items.OfType<ProfileRow>().Any());var row=(ProfileRow)grid.Items[1];var view=(IEditableCollectionView)grid.Items;view.EditItem(row);row.Elevation=13;window.UpdateVisuals();if(!ReferenceEquals(grid.Items[1],row)||!view.IsEditingItem)throw new Exception("Profile row replaced");view.CommitEdit();});
+        Test("Missing terrain leaves profile/table gaps and preserves design",()=>
+        {
+            var copy=RoadJson.Clone(road);copy.Ground=[new(){Station=0,Elevation=10},new(){Station=50,IsAvailable=false},new(){Station=100,Elevation=11}];
+            if(ProfileRow.GroundAt(copy,25)!=null||ProfileRow.GroundAt(copy,50)!=null||ProfileRow.GroundAt(copy,75)!=null||ProfileRow.GroundAt(copy,0)!=10||ProfileRow.GroundAt(copy,100)!=11)throw new Exception("Missing ground was interpolated");
+            var editor=new RoadEditor(copy,"Profile");editor.Show();editor.UpdateLayout();editor.UpdateVisuals();var button=Children<Button>(editor).Single(b=>b.Content?.ToString()=="From terrain");button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(editor.Model.Road.Profile.Points[1].Elevation!=12)throw new Exception("Terrain gaps replaced the design");editor.Close();
+        });
+        Test("Invalid section input stays inside the editor",()=>{window.Model.Road.Section.Left[0].Width=double.NaN;window.UpdateVisuals();window.UpdateLayout();window.Model.Road.Section.Left[0].Width=3.5;window.UpdateVisuals();});
+        void Capture(string name){window.UpdateLayout();var bitmap=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));string path=Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(path);using var output=File.Create(Path.Combine(path,name));encoder.Save(output);}
+        Test("Section screenshot",()=>{tab.SelectedIndex=2;Capture("section-editor.png");});
+        Test("3D viewer renders valid corridor",()=>{tab.SelectedIndex=3;window.UpdateVisuals();window.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);Capture("road-preview.png");});
+        Test("Library-only editor requires no Revit road",()=>{var editor=new RoadEditor(road,"Section",true);editor.Show();editor.UpdateLayout();editor.UpdateVisuals();editor.Close();});
+        Test("T-junction preview does not mutate source roads",()=>
+        {
+            var trunk=RoadJson.Clone(road);trunk.Id=Guid.NewGuid();trunk.TerrainUniqueId="terrain";trunk.Alignment.Segments=[new(){Start=new(-100,0),End=new(100,0)}];trunk.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=200,Elevation=10}];
+            var branch=RoadJson.Clone(trunk);branch.Id=Guid.NewGuid();branch.Name="Branch";branch.Alignment.Segments=[new(){Start=new(0,0),End=new(0,100)}];branch.Profile.Points=[new(){Station=0,Elevation=11},new(){Station=100,Elevation=12}];
+            var editor=new JunctionEditor([trunk,branch],[],trunk.Id,branch.Id);editor.Show();editor.UpdateLayout();if(!editor.Rebuild()||editor.CurrentPlan?.Junctions.Single().ArmCount!=3)throw new Exception("No valid T preview");if(branch.Profile.Points[0].Elevation!=11||trunk.JunctionCuts.Count!=0)throw new Exception("Source road mutated");
+            Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/junction-preview.png"))encoder.Save(output);editor.Close();
+        });
+        Test("Junction output choice is a draft until applied",()=>
+        {
+            var trunk=RoadJson.Clone(road);trunk.Id=Guid.NewGuid();trunk.TerrainUniqueId="terrain";trunk.GeometryMode=GeometryMode.DirectShape;trunk.Alignment.Segments=[new(){Start=new(-100,0),End=new(100,0)}];trunk.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=200,Elevation=10}];
+            var branch=RoadJson.Clone(trunk);branch.Id=Guid.NewGuid();branch.Alignment.Segments=[new(){Start=new(0,0),End=new(0,100)}];branch.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=100,Elevation=10}];
+            var editor=new JunctionEditor([trunk,branch],[],trunk.Id,branch.Id);editor.Show();editor.UpdateLayout();var selector=Children<ComboBox>(editor).Single(c=>c.Items.OfType<GeometryMode>().Any());
+            foreach(var mode in Enum.GetValues<GeometryMode>()){selector.SelectedItem=mode;if(!editor.Rebuild()||editor.CurrentPlan?.Junctions.Single().Definition.OutputMode!=mode)throw new Exception("Junction output choice was lost");}
+            if(trunk.GeometryMode!=GeometryMode.DirectShape||branch.GeometryMode!=GeometryMode.DirectShape)throw new Exception("Preview changed source output modes");editor.Close();
+        });
+        Test("Mixed road sections render a valid junction preview",()=>
+        {
+            var trunk=RoadJson.Clone(road);trunk.Id=Guid.NewGuid();trunk.TerrainUniqueId="terrain";trunk.Alignment.Segments=[new(){Start=new(-100,0),End=new(100,0)}];trunk.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=200,Elevation=10}];
+            var branch=RoadJson.Clone(trunk);branch.Id=Guid.NewGuid();branch.Section=TypicalSection.Preset("Rural Road");branch.Alignment.Segments=[new(){Start=new(0,0),End=new(0,100)}];branch.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=100,Elevation=10}];
+            var definition=new JunctionDefinition{RoadAId=trunk.Id,RoadBId=branch.Id,Center=new(0,0),CurbRadius=3,Setback=5};var editor=new JunctionEditor([trunk,branch],[definition],trunk.Id,branch.Id);editor.Show();editor.UpdateLayout();
+            if(!editor.Rebuild()||editor.CurrentPlan==null||editor.DisplayedPreviewMeshCount==0||editor.PreviewMessage.Contains("CONTEXT ONLY"))throw new Exception("Mixed section preview failed");
+            if(branch.Section.Left.Count!=2||trunk.Section.Left.Count!=3||trunk.JunctionCuts.Count!=0)throw new Exception("Preview changed the source sections");
+            Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/mixed-junction-preview.png"))encoder.Save(output);editor.Close();
+        });
+        Test("Screenshot curved junction previews with 3m distance",()=>
+        {
+            var trunk=new RoadDefinition{Name="Curved main",TerrainUniqueId="terrain",Alignment=new(){Segments=[new(){Start=new(0,0),End=new(40,0),Center=new(20,0),Sweep=-Math.PI}]}};trunk.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=trunk.Length,Elevation=10.3}];var hit=trunk.Alignment.At(25.102).Point;var d=new RoadDesigner.Core.Geometry.V2(1,1).Unit;var start=hit-d*11.552;var end=hit+d*60;
+            var branch=new RoadDefinition{Name="Branch",TerrainUniqueId="terrain",Alignment=new(){Segments=[new(){Start=start,End=end}]},Profile=new(){Points=[new(){Station=0,Elevation=10},new(){Station=(end-start).Length,Elevation=10.5}]}};
+            var editor=new JunctionEditor([trunk,branch],[],trunk.Id,branch.Id);editor.Show();editor.UpdateLayout();var distance=Children<TextBox>(editor).Single(t=>t.Text=="25");distance.Text="3";if(!editor.Rebuild()||editor.DisplayedPreviewMeshCount==0)throw new Exception("Curved junction preview is blank");
+            var auto=Children<CheckBox>(editor).Single(c=>c.Content?.ToString()?.StartsWith("Automatically fit")==true);auto.IsChecked=false;if(editor.Rebuild()||editor.DisplayedPreviewMeshCount==0||!editor.PreviewMessage.Contains("CONTEXT ONLY"))throw new Exception("Invalid parameters cleared road context");
+            auto.IsChecked=true;var refresh=Children<Button>(editor).Single(b=>b.Content?.ToString()=="Refresh preview");refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(editor.CurrentPlan==null||editor.DisplayedPreviewMeshCount==0)throw new Exception("Refresh did not rebuild the intersection");
+            if(branch.Profile.Points.Count!=2||branch.JunctionCuts.Count!=0)throw new Exception("Preview mutated the source definition");Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
+            var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/curved-junction-preview.png"))encoder.Save(output);editor.Close();
+        });
+        window.Close();app.Shutdown();Console.WriteLine($"{passed} passed; {failed} failed");return failed==0?0:1;
+    }
+}

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(RevitVersion)' == '2027'">net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\RoadDesigner.Core\RoadDesigner.Core.csproj" />
+    <ProjectReference Include="..\RoadDesigner.UI\RoadDesigner.UI.csproj" />
+    <Reference Include="RevitAPI"><HintPath>$(RevitApiPath)\RevitAPI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
+    <Reference Include="RevitAPIUI"><HintPath>$(RevitApiPath)\RevitAPIUI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
+  </ItemGroup>
+  <Target Name="CheckRevitApi" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(RevitApiPath)\RevitAPI.dll')" Text="Revit $(RevitVersion) API missing. Supply /p:RevitApiPath=..." />
+  </Target>
+</Project>
