@@ -45,6 +45,36 @@ static class Program
         void Capture(string name){window.UpdateLayout();var bitmap=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));string path=Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(path);using var output=File.Create(Path.Combine(path,name));encoder.Save(output);}
         Test("Section screenshot",()=>{tab.SelectedIndex=2;Capture("section-editor.png");});
         Test("3D viewer renders valid corridor",()=>{tab.SelectedIndex=3;window.UpdateVisuals();window.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);Capture("road-preview.png");});
+        Test("Technical plan picks a section and edits a local slope",()=>{
+            Children<Button>(window).Single(b=>b.Content?.ToString()=="Plan").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
+            Capture("technical-plan.png");
+            var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(window).Single();
+            var d=plan.Pick(new Point(plan.ActualWidth/2,plan.ActualHeight/2));
+            if(d!=50)throw new Exception($"Expected station 50, found {d}");
+            var dialog=new StationEditor(window.Model.Road,d.Value){Owner=window};dialog.Show();dialog.UpdateLayout();
+            Children<TextBox>(dialog).First().Text="-5";
+            if(!dialog.Result.Any(p=>p.Left&&p.Slope==-5&&p.Station==50)||window.Model.Road.Controls.Count!=0)throw new Exception("Draft isolation failed");
+            dialog.UpdateLayout();
+            var bitmap=new RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(dialog);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using(var output=File.Create("artifacts/technical-section.png"))encoder.Save(output);
+            dialog.Close();
+            bool saved=false;
+            window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                var editor=window.OwnedWindows.OfType<StationEditor>().SingleOrDefault();
+                if(editor==null)return;
+                try{
+                    Children<TextBox>(editor).First().Text="-4";
+                    Children<Button>(editor).Single(b=>b.Content?.ToString()=="Save section").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    saved=true;
+                }finally{if(editor.IsVisible)editor.Close();}
+            }));
+            plan.OpenAt(new Point(plan.ActualWidth/2,plan.ActualHeight/2));
+            if(!saved||!window.Model.Road.Controls.Any(p=>p.Left&&p.Station==50&&p.Slope==-4))throw new Exception("Section did not save");
+            window.Model.Undo();
+            if(window.Model.Road.Controls.Count!=0)throw new Exception("Section undo failed");
+        });
         Test("Library-only editor requires no Revit road",()=>{var editor=new RoadEditor(road,"Section",true);editor.Show();editor.UpdateLayout();editor.UpdateVisuals();editor.Close();});
         Test("T-junction preview does not mutate source roads",()=>
         {

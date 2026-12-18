@@ -16,6 +16,15 @@ public sealed class RoadPreview:DockPanel
     readonly CheckBox showSections=new(){Content="Profiles",VerticalAlignment=VerticalAlignment.Center};
     public int DisplayedMeshCount=>visual.Content is Model3DGroup group?group.Children.OfType<GeometryModel3D>().Count():0;
     public string PreviewMessage=>message.Text;
+    readonly TechnicalPlan plan=new(){Visibility=Visibility.Collapsed};
+    void Mode(bool technical)
+    {
+        plan.Visibility=technical?Visibility.Visible:Visibility.Collapsed;
+        viewport.Visibility=technical?Visibility.Collapsed:Visibility.Visible;
+        terrainToggle.Visibility=technical||road==null?Visibility.Collapsed:Visibility.Visible;
+        showSections.Visibility=technical||road==null?Visibility.Collapsed:Visibility.Visible;
+        message.Visibility=technical?Visibility.Collapsed:Visibility.Visible;
+    }
     readonly Viewport3D viewport=new(){ClipToBounds=true};
     readonly TextBlock message=new(){Margin=new(10),TextWrapping=TextWrapping.Wrap};
     readonly PerspectiveCamera camera=new(){FieldOfView=45,NearPlaneDistance=0.01,FarPlaneDistance=1000000};
@@ -32,7 +41,12 @@ public sealed class RoadPreview:DockPanel
         Background=new SolidColorBrush(Color.FromRgb(232,237,243));
         var bar=new WrapPanel();SetDock(bar,Dock.Top);Children.Add(bar);
         Views.RoadEditor.Button(bar,"Refresh preview",()=>{if(RefreshRequested!=null){RefreshRequested();return;}if(road!=null)Update(road,terrain);else if(scene!=null)ShowScene(scene,sceneFocus,sceneDistance);});
-        Views.RoadEditor.Button(bar,"Fit view",()=>Fit());Views.RoadEditor.Button(bar,"Plan",()=>{pitch=Math.PI/2-0.001;SetCamera();});Views.RoadEditor.Button(bar,"3D",()=>{pitch=0.65;SetCamera();});
+        Views.RoadEditor.Button(bar,"Fit view",()=>{if(plan.Visibility==Visibility.Visible)plan.Fit();else Fit();});
+        Views.RoadEditor.Button(bar,"Plan",()=>Mode(true));
+        Views.RoadEditor.Button(bar,"3D",()=>Mode(false));
+        plan.Picked+=d=>StationPicked?.Invoke(d);
+        var hint=new TextBlock{Text="Click a section line or label to edit   ·   Wheel zoom   ·   Drag to pan",VerticalAlignment=VerticalAlignment.Center};
+        hint.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=plan});bar.Children.Add(hint);
         terrainToggle.Checked+=(_,_)=>{showTerrain=true;if(road!=null)Update(road,terrain);};terrainToggle.Unchecked+=(_,_)=>{showTerrain=false;if(road!=null)Update(road,terrain);};bar.Children.Add(terrainToggle);
         bar.Children.Add(showSections);
         showSections.Click+=(_,_)=>{if(road!=null)Update(road,terrain);};
@@ -43,7 +57,7 @@ public sealed class RoadPreview:DockPanel
                 StationPicked?.Invoke(d);e.Handled=true;
             }
         };
-        SetDock(message,Dock.Bottom);Children.Add(message);viewport.Camera=camera;viewport.Children.Add(visual);Children.Add(viewport);
+        SetDock(message,Dock.Bottom);Children.Add(message);viewport.Camera=camera;viewport.Children.Add(visual);var host=new Grid();host.Children.Add(viewport);host.Children.Add(plan);Children.Add(host);
         viewport.MouseDown+=(_,e)=>{previous=e.GetPosition(this);orbit=true;viewport.CaptureMouse();};
         viewport.MouseUp+=(_,_)=>{orbit=false;viewport.ReleaseMouseCapture();};
         viewport.MouseMove+=(_,e)=>{var p=e.GetPosition(this);if(orbit){if(e.RightButton==MouseButtonState.Pressed||e.MiddleButton==MouseButtonState.Pressed){double scale=distance/Math.Max(ActualWidth,100);var right=new Vector3D(-Math.Sin(yaw),Math.Cos(yaw),0);var up=Vector3D.CrossProduct(right,camera.LookDirection);up.Normalize();target+=((previous.X-p.X)*right+(p.Y-previous.Y)*up)*scale;}else{yaw-=(p.X-previous.X)*0.008;pitch=Math.Clamp(pitch+(p.Y-previous.Y)*0.008,0.04,Math.PI/2-0.001);}SetCamera();}previous=p;};
@@ -51,10 +65,10 @@ public sealed class RoadPreview:DockPanel
     }
     public void Update(RoadDefinition definition,IReadOnlyList<TerrainTriangle>? ground=null)
     {
-        road=definition;scene=null;terrainToggle.Visibility=Visibility.Visible;if(ground!=null&&!ReferenceEquals(ground,terrain)){terrain=ground;cachedGround=null;}
+        road=definition;scene=null;Mode(plan.Visibility==Visibility.Visible);if(ground!=null&&!ReferenceEquals(ground,terrain)){terrain=ground;cachedGround=null;}
         try
         {
-            var meshes=CorridorBuilder.Build(definition);var group=new Model3DGroup();group.Children.Add(new AmbientLight(Color.FromRgb(145,145,145)));group.Children.Add(new DirectionalLight(Colors.White,new(-0.4,-0.6,-1)));
+            var meshes=CorridorBuilder.Build(definition);plan.SetScene(definition,meshes);var group=new Model3DGroup();group.Children.Add(new AmbientLight(Color.FromRgb(145,145,145)));group.Children.Add(new DirectionalLight(Colors.White,new(-0.4,-0.6,-1)));
             foreach(var m in meshes)
             {
                 var geometry=new MeshGeometry3D();foreach(var p in m.Vertices)geometry.Positions.Add(new(p.X,p.Y,p.Z));foreach(var f in m.Faces){geometry.TriangleIndices.Add(f.A);geometry.TriangleIndices.Add(f.B);geometry.TriangleIndices.Add(f.C);}
@@ -110,7 +124,7 @@ public sealed class RoadPreview:DockPanel
             if(missingGround>0)message.Text+=$" · Existing ground unavailable at {missingGround} samples; the road uses the design profile.";
             if(!fitted)Fit();
         }
-        catch(Exception ex){message.Text="Preview unavailable: "+ex.Message;visual.Content=null;}
+        catch(Exception ex){message.Text="Preview unavailable: "+ex.Message;visual.Content=null;plan.SetScene(null,[]);message.Visibility=Visibility.Visible;}
     }
     public void Fit()
     {
@@ -120,11 +134,12 @@ public sealed class RoadPreview:DockPanel
         target=new((points.Min(p=>p.X)+points.Max(p=>p.X))/2,(points.Min(p=>p.Y)+points.Max(p=>p.Y))/2,(points.Min(p=>p.Z)+points.Max(p=>p.Z))/2);
         distance=Math.Max(20,Math.Max(points.Max(p=>p.X)-points.Min(p=>p.X),points.Max(p=>p.Y)-points.Min(p=>p.Y))*1.8);SetCamera();
     }
-    public void Clear(string text){visual.Content=null;scene=null;road=null;message.Text=text;}
+    public void Clear(string text){plan.SetScene(null,[]);visual.Content=null;scene=null;road=null;message.Text=text;}
     public void SetNotice(string text,bool warning=false){message.Text=text;message.Foreground=warning?Brushes.DarkRed:Brushes.DarkSlateGray;}
     public void ShowScene(IEnumerable<ComponentMesh> meshes,V3 focus,double fitDistance)
     {
         bool fit=scene==null||(sceneFocus-focus).Length>0.01;road=null;scene=meshes.ToList();terrainToggle.Visibility=Visibility.Collapsed;sceneFocus=focus;sceneDistance=fitDistance;
+        plan.SetScene(null,scene);if(fit)plan.Fit();Mode(plan.Visibility==Visibility.Visible);
         var group=new Model3DGroup();group.Children.Add(new AmbientLight(Color.FromRgb(145,145,145)));group.Children.Add(new DirectionalLight(Colors.White,new(-0.4,-0.6,-1)));
         foreach(var m in scene)
         {

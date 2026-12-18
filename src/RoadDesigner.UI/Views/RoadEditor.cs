@@ -98,7 +98,12 @@ public sealed class RoadEditor:Window
             Button(bar,"Refresh stations",()=>Change(()=>{}));
             bar.Children.Add(stations);
             preview.StationPicked+=d=>{
+                if(!CommitEdits())return;
                 stations.Text=d.ToString();
+                Safe(()=>{
+                    var dialog=new StationEditor(Model.Road,d){Owner=this};
+                    if(dialog.ShowDialog()==true)Change(()=>Model.Road.Controls=dialog.Result);
+                });
                 controls.SelectedItem=Model.Road.Controls.FirstOrDefault(p=>Math.Abs(p.Station-d)<.001);
                 if(controls.SelectedItem!=null)controls.ScrollIntoView(controls.SelectedItem);
             };
