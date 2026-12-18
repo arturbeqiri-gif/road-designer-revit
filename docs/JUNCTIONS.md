@@ -2,6 +2,10 @@
 
 **Current output supports EditableFloors and DirectShape.** Use Geometry output for connected network to switch the whole connected network on Apply. [Current output behavior](DUAL_OUTPUT.md).
 
+## Update 04 section controls
+
+Ordered outer bands including gutters and planting strips follow the return. Bands missing on one approach taper towards that approach. The combined width of all outer bands must fit inside the return radius with 0.1 m clearance. The junction uses evaluated local pavement heights on both cut lines. A slope transition may extend into the junction. Keep its control station and driveway ramps outside the trimmed interval.
+
 ## Curved-approach and preview correction
 
 **Later correction:** mixed Urban/Rural/Pedestrian sections now taper optional curb/sidewalk returns, and Manager deletion can detach a road's intersections even after its model geometry is gone. See [MIXED_JUNCTIONS_AND_DELETE.md](MIXED_JUNCTIONS_AND_DELETE.md) for the current behavior and acceptance procedure.

@@ -102,8 +102,11 @@ public sealed class RoadEditor:Window
                 stations.Text=d.ToString();
                 Safe(()=>{
                     var dialog=new StationEditor(Model.Road,d){Owner=this};
-                    if(dialog.ShowDialog()==true)Change(()=>Model.Road.Controls=dialog.Result);
+                    if(dialog.ShowDialog()!=true)return;
+                    Change(()=>Model.Road.Controls=dialog.Result);
+                    if(dialog.ApplyRequested)Finish(true);
                 });
+                if(closed)return;
                 controls.SelectedItem=Model.Road.Controls.FirstOrDefault(p=>Math.Abs(p.Station-d)<.001);
                 if(controls.SelectedItem!=null)controls.ScrollIntoView(controls.SelectedItem);
             };

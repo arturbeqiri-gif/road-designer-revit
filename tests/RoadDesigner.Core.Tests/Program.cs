@@ -75,6 +75,31 @@ Test("Three point arc",()=>{var a=AlignmentDrawing.ArcThrough(new(10,0),new(Math
 Test("Output and protection persistence",()=>{var r=Road();r.GeometryMode=GeometryMode.EditableFloors;r.PreservedComponentIds.Add(r.Section.Left[0].Id);var copy=RoadJson.Clone(r);if(copy.GeometryMode!=GeometryMode.EditableFloors||copy.PreservedComponentIds[0]!=r.Section.Left[0].Id)throw new Exception("Protection lost");});
 RoadDefinition JunctionRoad(V2 from,V2 to)=>new(){TerrainUniqueId="terrain",Alignment=new(){Segments=[new(){Start=from,End=to}]},Profile=new(){Points=[new(){Station=0,Elevation=10},new(){Station=(to-from).Length,Elevation=10}]}};
 JunctionDefinition Connect(RoadDefinition a,RoadDefinition b)=>new(){RoadAId=a.Id,RoadBId=b.Id,Center=new(0,0)};
+Test("Gutters and planted strips continue around sloped junction seams",()=>{
+    var a=JunctionRoad(new(-56.845,0),new(70,0));var b=JunctionRoad(new(0,37.929),new(0,0));
+    foreach(var side in new[]{a.Section.Left,a.Section.Right,b.Section.Left,b.Section.Right}){
+        Site.Insert(side,true);Site.Insert(side,false);
+    }
+    a.Controls.Add(new(){Station=45,Left=true,Slope=-5});
+    var j=Connect(a,b);j.CurbRadius=3;j.Setback=3;
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);
+    var patches=network.Junctions.Single().Meshes;
+    foreach(var m in patches)CheckSolid(m);
+    if(patches.Count(m=>m.Type==ComponentType.GreenStrip)!=3||patches.Count(m=>m.Type==ComponentType.Gutter)!=3)throw new Exception("Lost bands");
+    CheckSeams(network);
+});
+Test("Different band layouts meet pedestrian and urban approaches",()=>{
+    foreach(bool pedestrian in new[]{true,false})
+    {
+        var a=JunctionRoad(new(-80,0),new(90,0));var b=JunctionRoad(new(0,45),new(0,0));
+        if(pedestrian)b.Section=TypicalSection.Preset("Pedestrian Road");
+        foreach(var side in new[]{a.Section.Left,a.Section.Right}){Site.Insert(side,true);Site.Insert(side,false,true);}
+        var j=Connect(a,b);j.CurbRadius=3;j.Setback=3;
+        var network=JunctionNetwork.Build([a,b],[j],[a.Id]);
+        foreach(var m in network.Junctions.Single().Meshes)CheckSolid(m);
+        CheckSeams(network);
+    }
+});
 Test("T intersection pavement and return solids",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));var p=JunctionBuilder.Build(Connect(a,b),a,b);if(p.ArmCount!=3||p.Kind!="T branch"||p.Meshes.Count!=7)throw new Exception("Invalid T topology");Near(p.Cuts[a.Id].Start,75);Near(p.Cuts[a.Id].End,125);Near(p.Cuts[b.Id].Start,0);Near(p.Cuts[b.Id].End,25);});
 Test("X crossing has four arms",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,-100),new(0,100));var p=JunctionBuilder.Build(Connect(a,b),a,b);if(p.ArmCount!=4||p.Meshes.Count!=9)throw new Exception("Invalid X topology");});
 Test("Y branch at 60 degrees",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(50,86.6025403784));var p=JunctionBuilder.Build(Connect(a,b),a,b);if(p.Kind!="Y branch")throw new Exception("Not Y");});

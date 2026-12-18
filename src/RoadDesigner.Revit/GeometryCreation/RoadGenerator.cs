@@ -47,6 +47,13 @@ public static class RoadGenerator
             int missingGround=preparedMeshes==null?ToposolidSampler.Sample(ground,work,allowGaps:true):0;
             var records=new List<GeneratedComponent>(preserved);
             var outputNotes=new List<string>();
+            var slopeChecks=new List<(ElementId Id,ComponentMesh Mesh)>();
+            foreach(var p in work.Controls.Where(p=>!p.Driveway))
+            {
+                var lanes=(p.Left?work.Section.Left:work.Section.Right).Where(c=>c.Type==ComponentType.TrafficLane);
+                if(lanes.Any(c=>work.PreservedComponentIds.Contains(c.Id)||preserved.Any(old=>old.SourceComponentIds.Contains(c.Id))))
+                    throw new InvalidOperationException($"Station {p.Station:F2} m has protected pavement. Review manual edits in Alignment & output before changing this slope.");
+            }
             if(missingGround>0)outputNotes.Add($"Existing ground unavailable at {missingGround} sampling station(s). Ground profile has gaps; road solids follow the independent design profile. No terrain elevations or earthworks were extrapolated.");
             foreach(var mesh in meshes)
             {
@@ -64,6 +71,8 @@ public static class RoadGenerator
                 var solids=element.get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>0).ToArray();
                 double volume=solids.Sum(s=>s.Volume)*Math.Pow(0.3048,3);
                 if(volume<=0)throw new InvalidOperationException("No valid solid volume for "+mesh.Component);
+                if(mesh.Type==ComponentType.TrafficLane&&work.Controls.Any(p=>!p.Driveway))
+                    slopeChecks.Add((element.Id,mesh));
                 if(terrain!=null&&ground.Count!=0&&mesh.Type!=ComponentType.Marking)
                     TerrainFit.Apply(doc,terrain,work,mesh,element,solids,ground,records,outputNotes);
                 var entity=new Entity(ComponentOwnership.Schema);
@@ -73,6 +82,7 @@ public static class RoadGenerator
             }
             work.GeneratedComponents=records;work.GeneratedElementUniqueIds=records.Select(r=>r.UniqueId).ToList();work.LastUpdated=DateTimeOffset.Now;work.NeedsUpdate=false;if(persistDefinition)RoadStore.Save(doc,work);
             if(tx.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit rolled back road generation.");
+            if(preparedMeshes==null)VerifySlopes(doc,work,slopeChecks);
             foreach(var record in preserved)if(doc.GetElement(record.UniqueId) is not { } kept||ComponentOwnership.Signature(kept)!=preservedSignatures[record.UniqueId])throw new InvalidOperationException("Revit modified a protected component while updating its neighbors. The update was rolled back.");
             // Some native Floor helper elements are created only during commit, and are not
             // reported by GetDependentElements. Register only elements newly created by this operation.
@@ -86,6 +96,33 @@ public static class RoadGenerator
             road.GeometryMode=work.GeometryMode;road.GeneratedComponents=work.GeneratedComponents;road.GeneratedElementUniqueIds=work.GeneratedElementUniqueIds;road.GeneratedAuxiliaryUniqueIds=work.GeneratedAuxiliaryUniqueIds;road.PreservedComponentIds=work.PreservedComponentIds;road.LastUpdated=work.LastUpdated;road.NeedsUpdate=false;road.Ground=work.Ground;road.GenerationNotes=work.GenerationNotes;
         }
         catch{if(group.GetStatus()==TransactionStatus.Started)group.RollBack();throw;}
+    }
+    static void VerifySlopes(Document doc,RoadDefinition road,List<(ElementId Id,ComponentMesh Mesh)> generated)
+    {
+        foreach(var control in road.Controls.Where(c=>!c.Driveway))
+        {
+            double d=control.Station,offset=0;
+            foreach(var c in control.Left?road.Section.Left:road.Section.Right)
+            {
+                if(c.Type==ComponentType.TrafficLane)
+                {
+                    var faces=generated.Where(g=>g.Mesh.Start<=d+1e-6&&g.Mesh.End>=d-1e-6&&
+                        (g.Mesh.ComponentId==c.Id||g.Mesh.SourceComponentIds.Contains(c.Id)))
+                        .SelectMany(g=>doc.GetElement(g.Id).get_Geometry(new Options()).OfType<Solid>())
+                        .SelectMany(solid=>solid.Faces.Cast<Face>()).ToList();
+                    var (inner,outer)=Site.Heights(road,control.Left,c,d);
+                    foreach(double t in new[]{.05,.95})
+                    {
+                        var xy=road.Alignment.Offset(d,(control.Left?1:-1)*(offset+c.Width*t))+road.Origin.XY;
+                        double z=road.Profile.ElevationAt(d)+inner+(outer-inner)*t;
+                        var point=new XYZ(Metric.ToFeet(xy.X),Metric.ToFeet(xy.Y),Metric.ToFeet(z));
+                        if(!faces.Any(f=>f.Project(point) is {} hit&&hit.Distance<Metric.ToFeet(.0005)&&f.ComputeNormal(hit.UVPoint).Z>.5))
+                            throw new InvalidOperationException($"Revit surface does not match the requested {control.Slope:F2}% slope at {d:F2} m. Changes rolled back. Check protected components and output mode.");
+                    }
+                }
+                offset+=c.Width;
+            }
+        }
     }
     static ElementId MaterialId(Document doc,ComponentMesh mesh)
     {

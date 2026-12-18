@@ -110,6 +110,22 @@ static class Program
             if(branch.Profile.Points.Count!=2||branch.JunctionCuts.Count!=0)throw new Exception("Preview mutated the source definition");Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
             var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/curved-junction-preview.png"))encoder.Save(output);editor.Close();
         });
+        Test("Section directly requests road generation",()=>{
+            var w=new RoadEditor(road,"Preview");
+            w.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(w).Single();
+                Children<Button>(w).Single(b=>b.Content?.ToString()=="Plan").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                w.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
+                w.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                    var dialog=w.OwnedWindows.OfType<StationEditor>().Single();
+                    Children<TextBox>(dialog).First().Text="-6";
+                    Children<Button>(dialog).Single(b=>b.Content?.ToString()=="Apply road to Revit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }));
+                plan.OpenAt(new Point(plan.ActualWidth/2,plan.ActualHeight/2));
+                if(w.IsVisible)w.Close();
+            }));
+            if(w.ShowDialog()!=true||!w.Generate||w.Model.Road.Controls.Single().Slope!=-6)throw new Exception("Apply did not reach Revit command");
+        });
         window.Close();app.Shutdown();Console.WriteLine($"{passed} passed; {failed} failed");return failed==0?0:1;
     }
 }

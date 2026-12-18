@@ -11,10 +11,12 @@ public static class JunctionBuilder
     sealed class Side
     {
         public required List<SectionComponent> Pavement;
-        public SectionComponent? Curb,Walk;
+        public required List<SectionComponent> Bands;
+        public SectionComponent? Curb=>Bands.FirstOrDefault(c=>c.Type==ComponentType.Curb);
+        public SectionComponent? Walk=>Bands.FirstOrDefault(c=>c.Type==ComponentType.Sidewalk);
         public double Width=>Pavement.Sum(c=>c.Width);
-        public double Height=>Pavement.Sum(c=>c.Width*c.SlopePercent/100);
-        public double OutsideWidth=>(Curb?.Width??0)+(Walk?.Width??0);
+
+        public double OutsideWidth=>Bands.Sum(c=>c.Width);
     }
     sealed class Arm
     {
@@ -30,16 +32,22 @@ public static class JunctionBuilder
         public V2 Tangent(double d)=>Road.Alignment.At(Math.Clamp(CenterStation+Sign*d,0,Road.Length)).Tangent*Sign;
         public V2 Point(double d,bool left)=>Road.Alignment.At(Math.Clamp(CenterStation+Sign*d,0,Road.Length)).Point+Road.Origin.XY+Tangent(d).Left*(left?Left.Width:-Right.Width);
         public V2 Normal(double d,bool left)=>Tangent(d).Left*(left?1:-1);
-        public double Height(double d,bool left)=>Road.Profile.ElevationAt(Math.Clamp(CenterStation+Sign*d,0,Road.Length))+(left?Left.Height:Right.Height);
+        double LocalHeight(double station,bool left,SectionComponent component)=>
+            Site.Heights(Road,Sign>0?left:!left,component,station).outer;
+        public double Height(double d,bool left)
+        {
+            double s=Math.Clamp(CenterStation+Sign*d,0,Road.Length);
+            return Road.Profile.ElevationAt(s)+LocalHeight(s,left,(left?Left:Right).Pavement[^1]);
+        }
         public double EdgeZ(V2 world,bool left)
-        {double station=JunctionFinder.Project(Road,world).Station;return Road.Profile.ElevationAt(station)+(left?Left.Height:Right.Height);}
+        {double station=JunctionFinder.Project(Road,world).Station;return Road.Profile.ElevationAt(station)+LocalHeight(station,left,(left?Left:Right).Pavement[^1]);}
         public List<V3> CutLine()
         {
             var list=new List<V3>();double z=Road.Profile.ElevationAt(CutStation),offset=0,height=0;
             var right=new List<V3>{new(Center.X,Center.Y,z)};
-            foreach(var c in Right.Pavement){offset+=c.Width;height+=c.Width*c.SlopePercent/100;var p=Center-Direction.Left*offset;right.Add(new(p.X,p.Y,z+height));}
+            foreach(var c in Right.Pavement){offset+=c.Width;height=LocalHeight(CutStation,false,c);var p=Center-Direction.Left*offset;right.Add(new(p.X,p.Y,z+height));}
             right.Reverse();list.AddRange(right);offset=height=0;
-            foreach(var c in Left.Pavement){offset+=c.Width;height+=c.Width*c.SlopePercent/100;var p=Center+Direction.Left*offset;list.Add(new(p.X,p.Y,z+height));}
+            foreach(var c in Left.Pavement){offset+=c.Width;height=LocalHeight(CutStation,true,c);var p=Center+Direction.Left*offset;list.Add(new(p.X,p.Y,z+height));}
             return list;
         }
     }
@@ -155,18 +163,39 @@ public static class JunctionBuilder
             if((left.Curb==null)!=(right.Curb==null))j.DesignNotes.Add($"Return {index+1}: curb widths and elevations taper where the adjoining road has no curb.");
             if((left.Walk==null)!=(right.Walk==null))j.DesignNotes.Add($"Return {index+1}: sidewalk continues to the actual curb intersection with its original outside edge; the corner pocket is filled.");
             double Mix(double x,double y,double t)=>x+(y-x)*t;
-            foreach(bool curb in new[]{true,false})
+            // Align the ordered outer bands. Missing components taper to zero width.
+            var l=left.Bands;var r=right.Bands;
+            var matches=new int[l.Count+1,r.Count+1];
+            for(int x=l.Count-1;x>=0;x--)
+            for(int y=r.Count-1;y>=0;y--)
+                matches[x,y]=l[x].Type==r[y].Type?1+matches[x+1,y+1]:Math.Max(matches[x+1,y],matches[x,y+1]);
+            double Rise(SectionComponent c)=>c.ElevationOffset+c.Width*c.SlopePercent/100;
+            int li=0,ri=0;
+            var counts=new Dictionary<ComponentType,int>();
+            while(li<l.Count||ri<r.Count)
             {
-                var first=curb?left.Curb:left.Walk;var last=curb?right.Curb:right.Walk;if(first==null&&last==null)continue;
+                double lw=l.Take(li).Sum(c=>c.Width),rw=r.Take(ri).Sum(c=>c.Width);
+                double lh=l.Take(li).Sum(Rise),rh=r.Take(ri).Sum(Rise);
+                SectionComponent? first=null,last=null;
+                if(li<l.Count&&ri<r.Count&&l[li].Type==r[ri].Type){first=l[li++];last=r[ri++];}
+                else if(ri==r.Count||li<l.Count&&matches[li+1,ri]>=matches[li,ri+1])first=l[li++];
+                else last=r[ri++];
                 var source=first??last!;double firstThickness=first?.Thickness??source.Thickness,lastThickness=last?.Thickness??source.Thickness;
-                bool cornerWalk=!curb&&(first==null||last==null);
-                var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{curb}"),Component=curb?$"Curb return {index+1}":$"Sidewalk return {index+1}",Type=curb?ComponentType.Curb:ComponentType.Sidewalk,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
+                var kind=source.Type;
+                int ordinal=counts.GetValueOrDefault(kind);counts[kind]=ordinal+1;
+                string key=ordinal==0&&kind is ComponentType.Curb or ComponentType.Sidewalk
+                    ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
+                bool cornerWalk=kind==ComponentType.Sidewalk&&(first==null||last==null)&&
+                    l.Concat(r).All(c=>c.Type is ComponentType.Curb or ComponentType.Sidewalk)&&li==l.Count&&ri==r.Count;
+                var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
                 var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
                 for(int k=0;!cornerWalk&&k<path.Count;k++)
                 {
-                    var p=path[k];double t=p.Blend,offset=curb?0:Mix(left.Curb?.Width??0,right.Curb?.Width??0,t),z=p.Z;
-                    if(!curb)z+=Mix((left.Curb?.ElevationOffset??0)+(left.Curb?.Width??0)*(left.Curb?.SlopePercent??0)/100,(right.Curb?.ElevationOffset??0)+(right.Curb?.Width??0)*(right.Curb?.SlopePercent??0)/100,t);
-                    z+=Mix(first?.ElevationOffset??0,last?.ElevationOffset??0,t);double width=Mix(first?.Width??0,last?.Width??0,t),far=z+width*Mix(first?.SlopePercent??0,last?.SlopePercent??0,t)/100;
+                    var p=path[k];double t=p.Blend,offset=Mix(lw,rw,t),z=p.Z+Mix(lh,rh,t);
+
+                    z+=Mix(first?.ElevationOffset??0,last?.ElevationOffset??0,t);
+                    double width=Mix(first?.Width??0,last?.Width??0,t);
+                    double far=z+Mix((first?.Width??0)*(first?.SlopePercent??0),(last?.Width??0)*(last?.SlopePercent??0),t)/100;
                     var nearXY=p.Point+p.Normal*offset-j.Center;var farXY=p.Point+p.Normal*(offset+width)-j.Center;
                     samples.Add((new(nearXY.X,nearXY.Y,z),new(farXY.X,farXY.Y,far),width,Mix(firstThickness,lastThickness,t)));
                 }
@@ -217,10 +246,10 @@ public static class JunctionBuilder
         int n=components.TakeWhile(c=>c.Type is ComponentType.TrafficLane or ComponentType.Shoulder).Count();
         if(n==0)n=components.TakeWhile(c=>c.Type==ComponentType.Sidewalk).Count();
         if(n==0||components.Take(n).Any(c=>Math.Abs(c.ElevationOffset)>1e-8))throw new ArgumentException("Intersections require traffic lanes/shoulders next to the centreline, without vertical pavement steps.");
-        var side=new Side{Pavement=components.Take(n).ToList()};int i=n;
-        if(i<components.Count&&components[i].Type==ComponentType.Curb)side.Curb=components[i++];
-        if(i<components.Count&&components[i].Type==ComponentType.Sidewalk)side.Walk=components[i++];
-        if(i!=components.Count)throw new ArgumentException("This intersection release supports pavement, optional curb, and optional sidewalk in that order.");return side;
+        return new Side{Pavement=components.Take(n).ToList(),Bands=components.Skip(n).ToList()};
+
+
+
     }
     sealed record Fillet(double A,double B,V2 Center,double Sweep);
     static Fillet FitReturn(Arm a,Arm b,double radius)

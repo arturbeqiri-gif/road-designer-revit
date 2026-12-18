@@ -15,6 +15,7 @@ public sealed class StationEditor:Window
     readonly TextBlock notice=new(){Margin=new(12),Foreground=Brushes.Firebrick,TextWrapping=TextWrapping.Wrap};
     readonly Button save=new(){Content="Save section",Padding=new(20,7,20,7),Margin=new(6),IsDefault=true};
     readonly List<Action> readers=[];
+    public bool ApplyRequested {get;private set;}
     public List<LocalSection> Result=>draft.Controls;
     public StationEditor(RoadDefinition road,double d)
     {
@@ -31,6 +32,10 @@ public sealed class StationEditor:Window
         root.Children.Add(footer);
         footer.Children.Add(new Button{Content="Cancel",IsCancel=true,Padding=new(18,7,18,7),Margin=new(6)});
         footer.Children.Add(save);
+        var apply=new Button{Content="Apply road to Revit",Padding=new(20,7,20,7),Margin=new(6)};
+        apply.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled"){Source=save});
+        apply.Click+=(_,_)=>{Refresh();if(save.IsEnabled){ApplyRequested=true;DialogResult=true;}};
+        footer.Children.Add(apply);
         save.Click+=(_,_)=>{Refresh();if(save.IsEnabled)DialogResult=true;};
         drawing.SizeChanged+=(_,_)=>Refresh();Refresh();
     }
@@ -73,7 +78,7 @@ public sealed class StationEditor:Window
             foreach(var read in readers)read();
             draft.Validate();Draw();save.IsEnabled=true;
             notice.Foreground=Brushes.DarkSlateGray;
-            notice.Text="Clear an override to restore the underlying slope. Save changes the draft only.";
+            notice.Text="Clear an override to restore the underlying slope. Save section edits the draft. Apply road to Revit generates the entire road or network.";
         }
         catch(Exception e){notice.Foreground=Brushes.Firebrick;notice.Text=e.Message;save.IsEnabled=false;}
     }
