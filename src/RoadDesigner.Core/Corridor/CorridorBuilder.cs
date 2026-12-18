@@ -5,6 +5,7 @@ namespace RoadDesigner.Core.Corridor;
 
 public sealed class ComponentMesh
 {
+    public List<double> RowStations { get; } = [];
     public Guid ComponentId { get; set; }
     public ComponentType Type { get; set; }
     public double Thickness { get; set; }
@@ -30,8 +31,13 @@ public static class CorridorBuilder
     {
         var values = new SortedSet<double> { 0, r.Length };
         foreach(var cut in r.JunctionCuts){values.Add(cut.Start);values.Add(cut.End);}
+        var fixedStations=new SortedSet<double>(values);
+        var breaks=new SortedSet<double>();
         foreach(var p in r.Controls)
         {
+            fixedStations.Add(p.Station-p.Half);
+            fixedStations.Add(p.Station+p.Half);
+            breaks.Add(Math.Max(0,p.Start));breaks.Add(Math.Min(r.Length,p.End));
             void Sample(double from,double to)
             {
                 from=Math.Max(0,from);to=Math.Min(r.Length,to);
@@ -49,21 +55,48 @@ public static class CorridorBuilder
             if (n > 100000) throw new ArgumentException("Too many sampling stations.");
             for (int i = 0; i <= n; i++) values.Add(start + s.Length * i / n);
             start += s.Length;
+            breaks.Add(start);
         }
         foreach (var p in r.Profile.Points)
         {
             values.Add(p.Station);
+            fixedStations.Add(p.Station);
             if (p.CurveLength > 0)
             {
+                breaks.Add(p.Station-p.CurveLength/2);breaks.Add(p.Station+p.CurveLength/2);
                 int n = (int)Math.Ceiling(p.CurveLength / Math.Min(1, r.Sampling.CurveInterval));
                 for (int i = 0; i <= n; i++) values.Add(p.Station - p.CurveLength / 2 + p.CurveLength * i / n);
             }
         }
-        for (double d = r.Sampling.ChunkLength; d < r.Length; d += r.Sampling.ChunkLength) values.Add(d);
-        var result = new List<double>();
-        foreach (var v in values) if (result.Count == 0 || v - result[^1] > 0.0001) result.Add(v);
-        if (r.Length - result[^1] < 0.0001) result[^1] = r.Length;
-        return result;
+        // A chunk boundary or regular sample must not create a sliver next to an edit.
+        var accepted=new SortedSet<double>();
+        double left=r.Section.Left.Sum(c=>c.Width),right=r.Section.Right.Sum(c=>c.Width);
+        bool Near(double a,double b,double threshold)
+        {
+            if(Math.Abs(a-b)<threshold)return true;
+            if(Math.Abs(a-b)>1)return false;
+            return (r.Alignment.Offset(a,left)-r.Alignment.Offset(b,left)).Length<threshold||
+                   (r.Alignment.Offset(a,-right)-r.Alignment.Offset(b,-right)).Length<threshold;
+        }
+        void Include(double value,double threshold)
+        {
+            double d=Math.Clamp(value,0,r.Length);
+            if(accepted.Contains(d))return;
+            foreach(var other in accepted.GetViewBetween(d-1,d+1))
+                if(Near(other,d,threshold))return;
+            accepted.Add(d);
+        }
+        accepted.Add(0);accepted.Add(r.Length);
+        foreach(var cut in r.JunctionCuts){accepted.Add(cut.Start);accepted.Add(cut.End);}
+        foreach(var d in fixedStations)Include(d,.001);
+        foreach(var d in breaks)Include(d,.025);
+        for(double d=r.Sampling.ChunkLength;d<r.Length;d+=r.Sampling.ChunkLength)Include(d,.05);
+        foreach(var d in values)Include(d,.05);
+        return accepted.ToList();
+
+
+
+
     }
     public static List<ComponentMesh> Build(RoadDefinition r,bool combineCarriageway=true)
     {
@@ -95,6 +128,7 @@ public static class CorridorBuilder
                     for (int i = begin; i <= end; i++)
                     {
                         double d = stations[i], z = r.Profile.ElevationAt(d);
+                        mesh.RowStations.Add(d);
                         var a = r.Alignment.Offset(d, sign * offset); var b = r.Alignment.Offset(d, sign * (offset + c.Width));
                         var (inner,outer)=Site.Heights(r,sign==1,c,d);
                         double za=z+inner,zb=z+outer;

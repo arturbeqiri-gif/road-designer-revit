@@ -8,8 +8,45 @@ namespace RoadDesigner.Revit.Terrain;
 
 internal static class TerrainFit
 {
+    internal record Cut(ElementId Id,string Name,double Start,double End);
+
+    // A rejected Boolean must not invalidate otherwise editable road slabs.
+    public static void Excavate(Document doc,Toposolid topo,Guid owner,List<Cut> cuts,List<string> notes)
+    {
+        if(cuts.Count==0)return;
+        bool TryGroup(IEnumerable<Cut> group)
+        {
+            using var tx=new Transaction(doc,"Excavate road footprint");
+            tx.Start();
+            var failures=new Transactions.RoadFailures(doc,owner,topo.Id);
+            tx.SetFailureHandlingOptions(tx.GetFailureHandlingOptions().SetClearAfterRollback(true).SetFailuresPreprocessor(failures));
+            foreach(var cut in group)
+            {
+                if(!topo.CanBeExcavatedBy(cut.Id)){tx.RollBack();return false;}
+                topo.ExcavateBy(cut.Id);
+            }
+            if(tx.Commit()==TransactionStatus.Committed)return true;
+            if(failures.TerrainCutFailed)return false;
+            throw new InvalidOperationException("Revit could not commit the road excavation.");
+        }
+        if(TryGroup(cuts)||cuts.Count>1&&TryGroup(cuts.AsEnumerable().Reverse()))
+        {
+            notes.Add($"Native Toposolid excavation with {cuts.Count} Floors.");
+            return;
+        }
+        if(cuts.Count==1)
+        {
+            var c=cuts[0];
+            notes.Add($"Uncut terrain: {c.Name}, {c.Start:F2} to {c.End:F2} m. Inspect the overlap in section.");
+            return;
+        }
+        int mid=cuts.Count/2;
+        Excavate(doc,topo,owner,cuts.GetRange(0,mid),notes);
+        Excavate(doc,topo,owner,cuts.GetRange(mid,cuts.Count-mid),notes);
+    }
+
     public static void Apply(Document doc,Toposolid topo,RoadDefinition road,ComponentMesh component,
-        Element element,Solid[] solids,List<TerrainTriangle> ground,List<GeneratedComponent> records,List<string> notes)
+        Element element,Solid[] solids,List<TerrainTriangle> ground,List<GeneratedComponent> records,List<string> notes,List<Cut> cuts)
     {
         var contact=new TerrainContact();
         foreach(var solid in solids)
@@ -30,12 +67,7 @@ internal static class TerrainFit
         }
         if(contact.NeedsCut)
         {
-            if(topo.CanBeExcavatedBy(element.Id))
-            {
-                topo.ExcavateBy(element.Id);
-                doc.Regenerate();
-                notes.Add($"{component.Component}: native Toposolid excavation.");
-            }
+            if(element is Floor)cuts.Add(new(element.Id,component.Component,component.Start,component.End));
             else notes.Add($"{component.Component} at {component.Start:F2} m: Revit cannot excavate with this element. Check overlap or use editable Floors.");
         }
         if(contact.Fill.Count==0)return;

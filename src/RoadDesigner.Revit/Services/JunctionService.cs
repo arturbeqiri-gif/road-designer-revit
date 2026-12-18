@@ -47,6 +47,7 @@ public static class JunctionService
                 if(tx.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Could not store the intersection definitions.");
             }
             if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Intersection network did not commit.");
+            Commands.RoadCommand.ReportTerrainGaps(plan.Roads.Concat(plan.Junctions.Select(j=>j.Definition.GeneratedState)));
         }
         catch{if(group.GetStatus()==TransactionStatus.Started)group.RollBack();throw;}
     }

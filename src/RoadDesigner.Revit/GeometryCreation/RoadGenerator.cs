@@ -47,6 +47,7 @@ public static class RoadGenerator
             int missingGround=preparedMeshes==null?ToposolidSampler.Sample(ground,work,allowGaps:true):0;
             var records=new List<GeneratedComponent>(preserved);
             var outputNotes=new List<string>();
+            var cuts=new List<TerrainFit.Cut>();
             var slopeChecks=new List<(ElementId Id,ComponentMesh Mesh)>();
             foreach(var p in work.Controls.Where(p=>!p.Driveway))
             {
@@ -55,18 +56,22 @@ public static class RoadGenerator
                     throw new InvalidOperationException($"Station {p.Station:F2} m has protected pavement. Review manual edits in Alignment & output before changing this slope.");
             }
             if(missingGround>0)outputNotes.Add($"Existing ground unavailable at {missingGround} sampling station(s). Ground profile has gaps; road solids follow the independent design profile. No terrain elevations or earthworks were extrapolated.");
-            foreach(var mesh in meshes)
+            foreach(var design in meshes)
             {
-                var matId=MaterialId(doc,mesh);
-                Element? element=null;
-                if(work.GeometryMode==GeometryMode.EditableFloors &&
-                   (mesh.Type is ComponentType.TrafficLane or ComponentType.Sidewalk || terrain!=null&&mesh.Type!=ComponentType.Marking))
+                var matId=MaterialId(doc,design);
+                if(work.GeometryMode==GeometryMode.EditableFloors&&design.Type!=ComponentType.Marking)
                 {
-                    using var attempt=new SubTransaction(doc);attempt.Start();
-                    try{element=EditableFloorBuilder.Create(doc,work,mesh,matId);if(attempt.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Native component did not commit.");}
-                    catch(Exception ex){if(attempt.GetStatus()==TransactionStatus.Started)attempt.RollBack();element=null;outputNotes.Add($"{mesh.Component}: DirectShape fallback — {ex.Message}");}
+                    int count=0;
+                    foreach(var (part,floor) in EditableFloorBuilder.CreateSpans(doc,work,design,matId))
+                    {
+                        Record(part,floor);count++;
+                    }
+                    if(count>1)outputNotes.Add($"{design.Component} at {design.Start:F2} m uses {count} editable Floor spans.");
                 }
-                element??=CreateDirectShape(doc,work,mesh,matId);
+                else Record(design,CreateDirectShape(doc,work,design,matId));
+            }
+            void Record(ComponentMesh mesh,Element element)
+            {
                 doc.Regenerate();
                 var solids=element.get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>0).ToArray();
                 double volume=solids.Sum(s=>s.Volume)*Math.Pow(0.3048,3);
@@ -74,20 +79,24 @@ public static class RoadGenerator
                 if(mesh.Type==ComponentType.TrafficLane&&work.Controls.Any(p=>!p.Driveway))
                     slopeChecks.Add((element.Id,mesh));
                 if(terrain!=null&&ground.Count!=0&&mesh.Type!=ComponentType.Marking)
-                    TerrainFit.Apply(doc,terrain,work,mesh,element,solids,ground,records,outputNotes);
+                    TerrainFit.Apply(doc,terrain,work,mesh,element,solids,ground,records,outputNotes,cuts);
                 var entity=new Entity(ComponentOwnership.Schema);
                 entity.Set("Json",RoadJson.Write(new{RoadId=work.Id,RoadName=work.Name,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds,Component=mesh.Component,Material=mesh.Material,StationStart=work.StartingStation+mesh.Start,StationEnd=work.StartingStation+mesh.End,Length=mesh.End-mesh.Start,Area=mesh.SurfaceArea,Volume=volume,Units="m,m²,m³",VolumeBasis="Revit closed solid"}));element.SetEntity(entity);
                 element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set($"Road {work.Id} | {mesh.Component} | {mesh.Material} | {mesh.Start:F3}–{mesh.End:F3} m | {volume:F3} m³");
                 records.Add(new(){UniqueId=element.UniqueId,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds.ToList(),Name=mesh.Component,IsFloor=element is Floor,GeometrySignature=ComponentOwnership.Signature(element),OwnedDependentUniqueIds=element.GetDependentElements(null).Select(id=>doc.GetElement(id)).Where(e=>e!=null).Select(e=>e.UniqueId).ToList()});
             }
             work.GeneratedComponents=records;work.GeneratedElementUniqueIds=records.Select(r=>r.UniqueId).ToList();work.LastUpdated=DateTimeOffset.Now;work.NeedsUpdate=false;if(persistDefinition)RoadStore.Save(doc,work);
-            if(tx.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit rolled back road generation.");
+            if(tx.Commit()!=TransactionStatus.Committed)
+            {
+                throw new InvalidOperationException("Revit rolled back road generation.");
+            }
+            if(terrain!=null)TerrainFit.Excavate(doc,terrain,work.Id,cuts,outputNotes);
             if(preparedMeshes==null)VerifySlopes(doc,work,slopeChecks);
             foreach(var record in preserved)if(doc.GetElement(record.UniqueId) is not { } kept||ComponentOwnership.Signature(kept)!=preservedSignatures[record.UniqueId])throw new InvalidOperationException("Revit modified a protected component while updating its neighbors. The update was rolled back.");
             // Some native Floor helper elements are created only during commit, and are not
             // reported by GetDependentElements. Register only elements newly created by this operation.
             work.GeneratedAuxiliaryUniqueIds=work.GeneratedAuxiliaryUniqueIds.Where(uid=>doc.GetElement(uid)!=null).Concat(new FilteredElementCollector(doc).WhereElementIsNotElementType().Where(e=>!initialIds.Contains(e.Id)&&e is not Floor&&e is not DirectShape&&e is not DataStorage&&e is not Material&&e is not Level).Select(e=>e.UniqueId)).Distinct().ToList();
-            work.GenerationNotes=failures.ExpectedTerrainOverlaps>0?[$"{failures.ExpectedTerrainOverlaps} expected Floor/selected-Toposolid overlap warnings acknowledged. Check terrain contact in section."]:[];
+            work.GenerationNotes=[];
             work.GenerationNotes.AddRange(outputNotes);
             if(restoreAnnotations){int restored=annotationSession.Restore(doc,[work]);if(restored>0)work.GenerationNotes.Add($"{restored} user spot elevation/coordinate annotation(s) reattached to the updated road.");}
             if(migrating)work.GenerationNotes.Add("Legacy road Floors replaced by parametric DirectShape components.");if(internalDeleted>0)work.GenerationNotes.Add($"{internalDeleted} native Revit helper records removed with the old generated geometry.");

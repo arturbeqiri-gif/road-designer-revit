@@ -65,6 +65,17 @@ Test("Chunks share identical boundary coordinates",()=>{var meshes=CorridorBuild
 Test("Terrain barycentric interpolation",()=>{var t=new TerrainSurface([new(new(0,0,0),new(100,0,10),new(0,100,20))]);Near(t.Elevation(new(10,20)),5);Reject(()=>t.Elevation(new(101,101)));});
 Test("Cut and fill daylight",()=>{var t=new TerrainSurface([new(new(-100,-100,0),new(100,-100,0),new(0,100,0))]);var fill=t.Daylight(new(0,0,2),new(1,0),2,2,20);Near(fill.Point.X,4);if(fill.Cut)throw new Exception("Cut flag");var cut=t.Daylight(new(0,0,-2),new(1,0),2,2,20);Near(cut.Point.X,4);if(!cut.Cut)throw new Exception("Cut flag");});
 Test("Definition JSON round trip",()=>{var r=Road();var c=RoadJson.Clone(r);c.Validate();Near(c.Length,200);Near(c.Origin.X,0);if(c.Id!=r.Id)throw new Exception("Identity lost");});
+Test("Preserve exact slope station next to a sampling or chunk boundary",()=>{
+    var r=Road();
+    r.Controls.Add(new(){Station=50.002,Left=true,Slope=-5});
+    var stations=CorridorBuilder.Stations(r);
+    if(!stations.Contains(50.002)||stations.Contains(50)||stations.Zip(stations.Skip(1),(a,b)=>b-a).Min()<.01)
+        throw new Exception("Redundant samples have formed a sliver");
+    foreach(var mesh in CorridorBuilder.Build(r)){
+        Near(mesh.RowStations[0],mesh.Start);Near(mesh.RowStations[^1],mesh.End);
+        CheckSolid(mesh);
+    }
+});
 Test("Adaptive arc sampling",()=>{var r=Road();r.Alignment.Segments=[new(){Start=new(100,0),End=new(0,100),Center=new(0,0),Sweep=Math.PI/2}];r.Profile.Points[^1].Station=r.Length;var s=CorridorBuilder.Stations(r);if(s.Zip(s.Skip(1),(a,b)=>b-a).Max()>2.001)throw new Exception("Arc sampling too coarse");CorridorBuilder.Build(r);});
 Test("Invalid numeric input",()=>{var r=Road();r.Section.Left[0].Width=double.NaN;Reject(()=>r.Validate());});
 Test("Picked polyline creates tangent fillet",()=>{var a=AlignmentDrawing.FromPoints([new(0,0),new(80,0),new(80,80)],20);Near(a.Segments.Count,3);Near(a.Segments[0].End.X,60);Near(a.Segments[1].Radius,20);a.Validate();});
@@ -72,6 +83,12 @@ Test("Picked right turn",()=>{var a=AlignmentDrawing.FromPoints([new(0,0),new(80
 Test("Too large fillet rejected",()=>Reject(()=>AlignmentDrawing.FromPoints([new(0,0),new(10,0),new(10,10)],20)));
 Test("Drawing straight without radius",()=>Near(AlignmentDrawing.FromPoints([new(0,0),new(100,0)],0).Length,100));
 Test("Three point arc",()=>{var a=AlignmentDrawing.ArcThrough(new(10,0),new(Math.Sqrt(50),Math.Sqrt(50)),new(0,10));Near(a.Radius,10);Near(a.Sweep,Math.PI/2);});
+Test("Native floors are the default and explicit solid output survives reload",()=>{
+    var r=Road();
+    if(r.GeometryMode!=GeometryMode.EditableFloors)throw new Exception("Unexpected default");
+    r.GeometryMode=GeometryMode.DirectShape;
+    if(RoadJson.Clone(r).GeometryMode!=GeometryMode.DirectShape)throw new Exception("Explicit mode lost");
+});
 Test("Output and protection persistence",()=>{var r=Road();r.GeometryMode=GeometryMode.EditableFloors;r.PreservedComponentIds.Add(r.Section.Left[0].Id);var copy=RoadJson.Clone(r);if(copy.GeometryMode!=GeometryMode.EditableFloors||copy.PreservedComponentIds[0]!=r.Section.Left[0].Id)throw new Exception("Protection lost");});
 RoadDefinition JunctionRoad(V2 from,V2 to)=>new(){TerrainUniqueId="terrain",Alignment=new(){Segments=[new(){Start=from,End=to}]},Profile=new(){Points=[new(){Station=0,Elevation=10},new(){Station=(to-from).Length,Elevation=10}]}};
 JunctionDefinition Connect(RoadDefinition a,RoadDefinition b)=>new(){RoadAId=a.Id,RoadBId=b.Id,Center=new(0,0)};

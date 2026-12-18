@@ -34,7 +34,7 @@ public sealed class RoadDefinition
     public List<GeneratedComponent> GeneratedComponents { get; set; } = [];
     public List<string> GeneratedAuxiliaryUniqueIds { get; set; } = [];
     public List<Guid> PreservedComponentIds { get; set; } = [];
-    public GeometryMode GeometryMode { get; set; } = GeometryMode.DirectShape;
+    public GeometryMode GeometryMode { get; set; } = GeometryMode.EditableFloors;
     public string SectionName { get; set; } = "Urban Road";
     public List<string> GenerationNotes { get; set; } = [];
     public List<JunctionCut> JunctionCuts { get; set; } = [];

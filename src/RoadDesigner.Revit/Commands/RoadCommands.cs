@@ -57,7 +57,15 @@ public abstract class RoadCommand:IExternalCommand
     public static void Apply(UIApplication app,RoadDefinition road)
     {
         var doc=app.ActiveUIDocument.Document;bool connected=road.JunctionCuts.Count>0||JunctionStore.All(doc).Any(j=>j.Definition.RoadAId==road.Id||j.Definition.RoadBId==road.Id);
-        void Generate(ManualEditResolution resolution){if(connected)JunctionService.Apply(doc,editedRoad:road,resolution:resolution);else RoadGenerator.Generate(doc,road,resolution);}
+        void Generate(ManualEditResolution resolution)
+        {
+            if(connected)JunctionService.Apply(doc,editedRoad:road,resolution:resolution);
+            else
+            {
+                RoadGenerator.Generate(doc,road,resolution);
+                ReportTerrainGaps([road]);
+            }
+        }
         try{Generate(ManualEditResolution.RequireChoice);}
         catch(ManualEditConflict conflict)
         {
@@ -66,6 +74,12 @@ public abstract class RoadCommand:IExternalCommand
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Replace manual edits from road parameters","The detected manual changes will be discarded.");
             var choice=dialog.Show();if(choice==TaskDialogResult.CommandLink1&&!connected)Generate(ManualEditResolution.Preserve);else if(choice==TaskDialogResult.CommandLink2)Generate(ManualEditResolution.Overwrite);
         }
+    }
+    internal static void ReportTerrainGaps(IEnumerable<RoadDefinition> roads)
+    {
+        var gaps=roads.SelectMany(r=>r.GenerationNotes.Where(n=>n.StartsWith("Uncut terrain:",StringComparison.Ordinal))
+            .Select(n=>r.Name+" - "+n)).ToList();
+        if(gaps.Count>0)TaskDialog.Show("Road Designer","Floors created. Check terrain contact in these areas:\n"+string.Join("\n",gaps));
     }
     protected static RoadDefinition? Choose(UIApplication app)
     {

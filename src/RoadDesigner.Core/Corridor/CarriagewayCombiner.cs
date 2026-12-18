@@ -20,6 +20,7 @@ public static class CarriagewayCombiner
             int rows=mesh.Vertices.Count/4;
             if(Enumerable.Range(0,rows).Any(i=>(mesh.Vertices[i*4]-other.Vertices[i*4]).Length>1e-8||(mesh.Vertices[i*4+3]-other.Vertices[i*4+3]).Length>1e-8)){result.Add(mesh);continue;}
             var joined=new ComponentMesh{ComponentId=Id(road.Id,left.Id,right.Id),SourceComponentIds=[left.Id,right.Id],Type=left.Type,Component=left.Type==ComponentType.TrafficLane?"Carriageway":"Pedestrian pavement",Thickness=mesh.Thickness,Material=mesh.Material,Start=mesh.Start,End=mesh.End,SurfaceArea=mesh.SurfaceArea+other.SurfaceArea,PatchTopVertexCount=rows*3};
+            joined.RowStations.AddRange(mesh.RowStations);
             for(int i=0;i<rows;i++)joined.Vertices.AddRange([other.Vertices[i*4+1],mesh.Vertices[i*4],mesh.Vertices[i*4+1]]);
             int top=joined.PatchTopVertexCount;joined.Vertices.AddRange(joined.Vertices.ToArray().Select(p=>p-new Geometry.V3(0,0,joined.Thickness)));
             int Map(int i,bool isLeft)=>(i%4) switch{0=>i/4*3+1,1=>i/4*3+(isLeft?2:0),2=>top+i/4*3+(isLeft?2:0),_=>top+i/4*3+1};
