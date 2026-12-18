@@ -27,7 +27,7 @@ dotnet run --project tests/RoadDesigner.UI.Tests -c Revit2027
 powershell -NoProfile -ExecutionPolicy Bypass -File installer/Install.ps1 -Version 2027
 ```
 
-`-ExecutionPolicy Bypass` applies only to that installer process. APIs default to `C:\Program Files\Autodesk\Revit <year>`; override with `/p:RevitApiPath=...`. Reference DLLs are never distributed. Installer copies binaries into a fresh `%LOCALAPPDATA%\RevitRoadDesigner\<year>\build-<timestamp>` directory and writes `%APPDATA%\Autodesk\Revit\Addins\<year>\RevitRoadDesigner.addin` only after copying succeeds. This avoids overwriting loaded binaries. Restart the intended Revit version after installation. To uninstall, close Revit and remove that manifest and its version-specific binary directory. Old build folders may be removed after Revit closes.
+`-ExecutionPolicy Bypass` applies only to that installer process. APIs default to `C:\Program Files\Autodesk\Revit <year>`; override with `/p:RevitApiPath=...`. Reference DLLs are never distributed. The installer checks the four package files and reuses an identical installation. It verifies new files before switching the single add-in manifest. Superseded packages move to the project's ignored artifacts folder. An open Revit session keeps its loaded files until exit. A one-time PowerShell helper waits for that session to close before archiving the retired package. Restart Revit to load new binaries. To uninstall, close Revit and remove the RevitRoadDesigner.addin manifest and its referenced binary directory.
 
 ## Use
 
