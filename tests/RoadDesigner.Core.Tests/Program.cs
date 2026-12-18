@@ -34,6 +34,18 @@ Test("Split dash phase and closed paint solids",()=>{
         if(edges.Any(e=>!edges.Contains((e.Item2,e.Item1))))throw new Exception("Open paint mesh");
     }
 });
+Test("Ground contact clips at terrain boundary and zero depth",()=>{
+    var fit=new TerrainContact();
+    TerrainTriangle road=new(new(0,0,0),new(4,0,0),new(0,4,0));
+    fit.Add(road,[]);
+    if(fit.NeedsCut||fit.Fill.Count!=0)throw new Exception("No terrain should give no work");
+    fit.Add(road,[new(new(1,0,-1),new(5,0,3),new(1,4,-1))]);
+    if(!fit.NeedsCut||fit.Fill.Count!=1)throw new Exception("Expected mixed cut and fill");
+    foreach(var (bottom,top) in fit.Fill.Single()){
+        if(top.X<1||top.X>2||top.X+top.Y>4||bottom.Z>top.Z)throw new Exception("Fill outside footprint");
+        Near(top.Z,0);Near(bottom.Z,top.X-2);
+    }
+});
 Test("Straight station and tangent",()=>{var r=Road();Near(r.Length,200);Near(r.Alignment.At(50).Point.X,50);Near(r.Alignment.At(20).Tangent.X,1);});
 Test("Circular arc and tangent",()=>{var a=new AlignmentSegment{Start=new(10,0),End=new(0,10),Center=new(0,0),Sweep=Math.PI/2};Near(a.Length,5*Math.PI);Near(a.At(a.Length/2).Point.X,Math.Sqrt(50));Near(a.At(a.Length).Tangent.X,-1);});
 Test("Left and right offsets",()=>{var r=Road();Near(r.Alignment.Offset(10,3).Y,3);Near(r.Alignment.Offset(10,-3).Y,-3);});

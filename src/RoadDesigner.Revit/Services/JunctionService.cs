@@ -35,7 +35,7 @@ public static class JunctionService
             foreach(var road in plan.Roads)RoadGenerator.Generate(doc,road,resolution,replacementScope:replacementScope,annotationSession:annotations);
             foreach(var item in plan.Junctions)
             {
-                var j=item.Definition;var owner=RoadJson.Clone(j.GeneratedState);owner.Id=j.Id;owner.Name=j.Name;owner.TerrainUniqueId=plan.Roads.Single(r=>r.Id==j.RoadAId).TerrainUniqueId;owner.Origin=new V3(j.Center.X,j.Center.Y,0);owner.GeometryMode=plan.Roads.Single(r=>r.Id==j.RoadAId).GeometryMode;
+                var j=item.Definition;var owner=RoadJson.Clone(j.GeneratedState);owner.Id=j.Id;owner.Name=j.Name;owner.TerrainUniqueId=plan.Roads.Where(r=>r.Id==j.RoadAId||r.Id==j.RoadBId).Select(r=>r.TerrainUniqueId).FirstOrDefault(id=>!string.IsNullOrEmpty(id))??"";owner.Origin=new V3(j.Center.X,j.Center.Y,0);owner.GeometryMode=plan.Roads.Single(r=>r.Id==j.RoadAId).GeometryMode;
                 RoadGenerator.Generate(doc,owner,resolution,item.Meshes,false,replacementScope,annotationSession:annotations);owner.GenerationNotes.Add($"Junction pavement maximum triangle slope: {item.MaximumSurfaceSlopePercent:F2}%.");j.GeneratedState=owner;j.LastUpdated=DateTimeOffset.Now;
             }
             int restored=annotations.Restore(doc,plan.Roads.Concat(plan.Junctions.Select(j=>j.Definition.GeneratedState)));

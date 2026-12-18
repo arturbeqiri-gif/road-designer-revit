@@ -31,6 +31,17 @@ public abstract class RoadCommand:IExternalCommand
             var editor=new RoadEditor(road,tab,terrain:ToposolidSampler.Capture(doc,road));new WindowInteropHelper(editor).Owner=app.MainWindowHandle;
             if(editor.ShowDialog()!=true)return;
             road=editor.Model.Road;
+            if(editor.PickGround)
+            {
+                try
+                {
+                    var selected=app.ActiveUIDocument.Selection.PickObject(ObjectType.Element,new CreateRoadCommand.Filter(e=>e is Toposolid),"Select Toposolid");
+                    road.TerrainUniqueId=doc.GetElement(selected).UniqueId;
+                    ToposolidSampler.Sample(doc,road,allowGaps:true);
+                }
+                catch(Autodesk.Revit.Exceptions.OperationCanceledException){}
+                tab="Alignment";continue;
+            }
             if(editor.ReplaceAlignment)
             {
                 try{var alignment=AlignmentPicker.Pick(app,road.Origin);if(alignment!=null){var candidate=RoadJson.Clone(road);double scale=alignment.Length/road.Length;candidate.Alignment=alignment;foreach(var p in candidate.Profile.Points){p.Station*=scale;p.CurveLength*=scale;}candidate.Profile.Points[^1].Station=alignment.Length;ToposolidSampler.Sample(doc,candidate,allowGaps:true);candidate.Validate();road=candidate;}}
@@ -71,15 +82,25 @@ public abstract class RoadCommand:IExternalCommand
     protected override void Run(UIApplication app)
     {
         var ui=app.ActiveUIDocument;var doc=ui.Document;
-        var terrain=ui.Selection.PickObject(ObjectType.Element,new Filter(e=>e is Toposolid),"Select existing Toposolid");
+        string terrainId="";
+        if(new FilteredElementCollector(doc).OfClass(typeof(Toposolid)).Any())
+        {
+            var dialog=new TaskDialog("Road Designer"){MainInstruction="Choose terrain for this road",CommonButtons=TaskDialogCommonButtons.Cancel};
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Select Toposolid for excavation and fill on Apply");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Design without terrain");
+            var result=dialog.Show();
+            if(result==TaskDialogResult.CommandLink1)
+                terrainId=doc.GetElement(ui.Selection.PickObject(ObjectType.Element,new Filter(e=>e is Toposolid),"Select existing Toposolid")).UniqueId;
+            else if(result!=TaskDialogResult.CommandLink2)return;
+        }
         var alignment=AlignmentPicker.Pick(app,new V3(0,0,0));if(alignment==null)return;
         var origin=new V3(alignment.Segments[0].Start.X,alignment.Segments[0].Start.Y,0);
         foreach(var segment in alignment.Segments){segment.Start-=origin.XY;segment.End-=origin.XY;if(segment.IsArc)segment.Center-=origin.XY;}
-        var road=new RoadDefinition{Name=$"Road {RoadStore.All(doc).Count+1:00}",Origin=origin,TerrainUniqueId=doc.GetElement(terrain).UniqueId,Alignment=alignment,GeometryMode=GeometryMode.EditableFloors};
-        road.Profile.Points=[new(){Station=0},new(){Station=road.Length}];ToposolidSampler.Sample(doc,road);
-        road.Profile.Points=[new(){Station=0,Elevation=road.Ground[0].Elevation},new(){Station=road.Length,Elevation=road.Ground[^1].Elevation}];Edit(app,road,"Profile");
+        var road=new RoadDefinition{Name=$"Road {RoadStore.All(doc).Count+1:00}",Origin=origin,TerrainUniqueId=terrainId,Alignment=alignment,GeometryMode=GeometryMode.EditableFloors};
+        ToposolidSampler.Initialize(doc,road);
+        Edit(app,road,"Profile");
     }
-    sealed class Filter(Func<Element,bool> accept):ISelectionFilter{public bool AllowElement(Element e)=>accept(e);public bool AllowReference(Reference r,XYZ p)=>false;}
+    internal sealed class Filter(Func<Element,bool> accept):ISelectionFilter{public bool AllowElement(Element e)=>accept(e);public bool AllowReference(Reference r,XYZ p)=>false;}
 }
 [Transaction(TransactionMode.Manual)] public sealed class EditProfileCommand:RoadCommand{protected override void Run(UIApplication a){var r=Choose(a);if(r!=null){ToposolidSampler.Sample(a.ActiveUIDocument.Document,r,allowGaps:true);Edit(a,r,"Profile");}}}
 [Transaction(TransactionMode.Manual)] public sealed class EditSectionCommand:RoadCommand

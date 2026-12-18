@@ -6,9 +6,39 @@ using RoadDesigner.Core.VerticalProfile;
 namespace RoadDesigner.Revit.Terrain;
 public static class ToposolidSampler
 {
+    public static Toposolid? Resolve(Document doc,RoadDefinition road)=>
+        string.IsNullOrWhiteSpace(road.TerrainUniqueId)?null:doc.GetElement(road.TerrainUniqueId) as Toposolid;
+
+    public static void Initialize(Document doc,RoadDefinition road,RoadDefinition? trunk=null)
+    {
+        road.Profile.Points=[new(){Station=0},new(){Station=road.Length}];
+        Sample(doc,road,allowGaps:true);
+        var valid=road.Ground.Where(p=>p.IsAvailable).ToList();
+        double fallback=Metric.ToMetres(doc.ActiveView?.GenLevel?.ProjectElevation??0);
+        double? joint=null;
+        if(trunk!=null)
+        {
+            var ends=new[]{0d,road.Length};
+            double best=double.MaxValue;
+            foreach(double s in CorridorBuilder.Stations(trunk))
+            foreach(double end in ends)
+            {
+                double distance=(trunk.Alignment.At(s).Point+trunk.Origin.XY-road.Alignment.At(end).Point-road.Origin.XY).Length;
+                if(distance>=best)continue;
+                best=distance;joint=end;fallback=trunk.Profile.ElevationAt(s);
+            }
+        }
+        foreach(var p in road.Profile.Points)
+            p.Elevation=p.Station==joint?fallback:valid.MinBy(g=>Math.Abs(g.Station-p.Station))?.Elevation??fallback;
+    }
+
     public static int Sample(Document doc,RoadDefinition road,bool allowGaps=false)
     {
-        var surface=new TerrainSurface(Capture(doc,road));
+        return Sample(Capture(doc,road),road,allowGaps);
+    }
+    public static int Sample(List<TerrainTriangle> triangles,RoadDefinition road,bool allowGaps)
+    {
+        var surface=new TerrainSurface(triangles);
         var samples=new List<GroundPoint>();
         foreach(double s in CorridorBuilder.Stations(road))
         {
@@ -20,7 +50,7 @@ public static class ToposolidSampler
     }
     public static List<TerrainTriangle> Capture(Document doc,RoadDefinition road)
     {
-        if(doc.GetElement(road.TerrainUniqueId) is not Toposolid topo)throw new InvalidOperationException("The selected Toposolid no longer exists. Recreate the road with an existing terrain.");
+        if(Resolve(doc,road) is not { } topo)return [];
         var triangles=new List<TerrainTriangle>();
         foreach(var reference in HostObjectUtils.GetTopFaces(topo))
         {
@@ -32,7 +62,7 @@ public static class ToposolidSampler
                 triangles.Add(new(P(0),P(1),P(2)));
             }
         }
-        if(triangles.Count==0)throw new InvalidOperationException("Toposolid has no usable top-face mesh.");
+
         return triangles;
     }
 }

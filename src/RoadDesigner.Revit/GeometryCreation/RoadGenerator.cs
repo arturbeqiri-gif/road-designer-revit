@@ -22,7 +22,7 @@ public static class RoadGenerator
         var modified=ComponentOwnership.Modified(doc,work);
         if(modified.Count>0&&resolution==ManualEditResolution.RequireChoice)throw new ManualEditConflict(modified);
         if(resolution==ManualEditResolution.Preserve)work.PreservedComponentIds=work.PreservedComponentIds.Concat(modified.Select(c=>c.ComponentId)).Distinct().ToList();
-        int missingGround=preparedMeshes==null?ToposolidSampler.Sample(doc,work,allowGaps:true):0;
+
         var meshes=(preparedMeshes??CorridorBuilder.Build(work)).Where(m=>!work.PreservedComponentIds.Contains(m.ComponentId)).ToList();
         var preserved=work.GeneratedComponents.Where(c=>work.PreservedComponentIds.Contains(c.ComponentId)&&doc.GetElement(c.UniqueId) is { } element&&ComponentOwnership.RoadId(element)==work.Id).ToList();
         var preserveIds=preserved.Select(r=>r.UniqueId).ToHashSet();
@@ -33,7 +33,8 @@ public static class RoadGenerator
         try
         {
             using var tx=new Transaction(doc,"Replace unprotected road components");tx.Start();
-            var failures=new RoadFailures(doc,work.Id,doc.GetElement(work.TerrainUniqueId).Id);
+            var terrain=ToposolidSampler.Resolve(doc,work);
+            var failures=new RoadFailures(doc,work.Id,terrain?.Id??ElementId.InvalidElementId);
             tx.SetFailureHandlingOptions(tx.GetFailureHandlingOptions().SetClearAfterRollback(true).SetFailuresPreprocessor(failures));
             var old=RoadStore.Owned(doc,work).Where(id=>!preserveIds.Contains(doc.GetElement(id).UniqueId)).ToList();
             // Delete inside the rollback-protected transaction before creating replacements.
@@ -41,6 +42,9 @@ public static class RoadGenerator
             var allowed=RoadGeometryDeletion.KnownElements(doc,[work]);if(replacementScope!=null)allowed.UnionWith(replacementScope);
             allowed.UnionWith(annotationSession.AllowedIds);
             int internalDeleted=RoadGeometryDeletion.Delete(doc,old,allowed);
+            doc.Regenerate();
+            var ground=ToposolidSampler.Capture(doc,work);
+            int missingGround=preparedMeshes==null?ToposolidSampler.Sample(ground,work,allowGaps:true):0;
             var records=new List<GeneratedComponent>(preserved);
             var outputNotes=new List<string>();
             if(missingGround>0)outputNotes.Add($"Existing ground unavailable at {missingGround} sampling station(s). Ground profile has gaps; road solids follow the independent design profile. No terrain elevations or earthworks were extrapolated.");
@@ -48,7 +52,8 @@ public static class RoadGenerator
             {
                 var matId=MaterialId(doc,mesh);
                 Element? element=null;
-                if(work.GeometryMode==GeometryMode.EditableFloors&&mesh.Type is ComponentType.TrafficLane or ComponentType.Sidewalk)
+                if(work.GeometryMode==GeometryMode.EditableFloors &&
+                   (mesh.Type is ComponentType.TrafficLane or ComponentType.Sidewalk || terrain!=null&&mesh.Type!=ComponentType.Marking))
                 {
                     using var attempt=new SubTransaction(doc);attempt.Start();
                     try{element=EditableFloorBuilder.Create(doc,work,mesh,matId);if(attempt.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Native component did not commit.");}
@@ -59,6 +64,8 @@ public static class RoadGenerator
                 var solids=element.get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>0).ToArray();
                 double volume=solids.Sum(s=>s.Volume)*Math.Pow(0.3048,3);
                 if(volume<=0)throw new InvalidOperationException("No valid solid volume for "+mesh.Component);
+                if(terrain!=null&&ground.Count!=0&&mesh.Type!=ComponentType.Marking)
+                    TerrainFit.Apply(doc,terrain,work,mesh,element,solids,ground,records,outputNotes);
                 var entity=new Entity(ComponentOwnership.Schema);
                 entity.Set("Json",RoadJson.Write(new{RoadId=work.Id,RoadName=work.Name,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds,Component=mesh.Component,Material=mesh.Material,StationStart=work.StartingStation+mesh.Start,StationEnd=work.StartingStation+mesh.End,Length=mesh.End-mesh.Start,Area=mesh.SurfaceArea,Volume=volume,Units="m,m²,m³",VolumeBasis="Revit closed solid"}));element.SetEntity(entity);
                 element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set($"Road {work.Id} | {mesh.Component} | {mesh.Material} | {mesh.Start:F3}–{mesh.End:F3} m | {volume:F3} m³");
@@ -70,7 +77,7 @@ public static class RoadGenerator
             // Some native Floor helper elements are created only during commit, and are not
             // reported by GetDependentElements. Register only elements newly created by this operation.
             work.GeneratedAuxiliaryUniqueIds=work.GeneratedAuxiliaryUniqueIds.Where(uid=>doc.GetElement(uid)!=null).Concat(new FilteredElementCollector(doc).WhereElementIsNotElementType().Where(e=>!initialIds.Contains(e.Id)&&e is not Floor&&e is not DirectShape&&e is not DataStorage&&e is not Material&&e is not Level).Select(e=>e.UniqueId)).Distinct().ToList();
-            work.GenerationNotes=failures.ExpectedTerrainOverlaps>0?[$"{failures.ExpectedTerrainOverlaps} expected Floor/selected-Toposolid overlap warnings acknowledged. Existing terrain was preserved."]:[];
+            work.GenerationNotes=failures.ExpectedTerrainOverlaps>0?[$"{failures.ExpectedTerrainOverlaps} expected Floor/selected-Toposolid overlap warnings acknowledged. Check terrain contact in section."]:[];
             work.GenerationNotes.AddRange(outputNotes);
             if(restoreAnnotations){int restored=annotationSession.Restore(doc,[work]);if(restored>0)work.GenerationNotes.Add($"{restored} user spot elevation/coordinate annotation(s) reattached to the updated road.");}
             if(migrating)work.GenerationNotes.Add("Legacy road Floors replaced by parametric DirectShape components.");if(internalDeleted>0)work.GenerationNotes.Add($"{internalDeleted} native Revit helper records removed with the old generated geometry.");

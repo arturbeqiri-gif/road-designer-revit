@@ -20,6 +20,7 @@ public sealed class RoadEditor:Window
     public RoadEditorViewModel Model { get; }
     public bool Generate { get; private set; }
     public bool ReplaceAlignment { get; private set; }
+    public bool PickGround {get;private set;}
     readonly bool libraryOnly;
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(10),Foreground=Brushes.DarkSlateGray};
     readonly DataGrid lines=Grid();
@@ -55,6 +56,9 @@ public sealed class RoadEditor:Window
             alignment.Children.Add(new TextBlock{Text="Geometry output",Margin=new(5)});var mode=new ComboBox{ItemsSource=Enum.GetValues<GeometryMode>(),Width=300,Margin=new(5),HorizontalAlignment=HorizontalAlignment.Left};mode.SetBinding(ComboBox.SelectedItemProperty,new Binding("Road.GeometryMode"){Mode=BindingMode.TwoWay});alignment.Children.Add(mode);
             alignment.Children.Add(new TextBlock{Text="EditableFloors: native pavement/sidewalk slabs, with DirectShape curbs and fallback components. DirectShape: closed solids with clean plan outlines. Mode changes apply only when you press Apply to Revit.",Margin=new(5),TextWrapping=TextWrapping.Wrap});
             Button(alignment,"Draw / pick a replacement alignment",()=>{if(!CommitEdits())return;ReplaceAlignment=true;DialogResult=true;});
+            Button(alignment,"Select Toposolid for excavation and fill",()=>{if(!CommitEdits())return;PickGround=true;DialogResult=true;});
+            Button(alignment,"Detach terrain",()=>Change(()=>{Model.Road.TerrainUniqueId="";Model.Road.Ground.Clear();}));
+            alignment.Children.Add(new TextBlock{Text="Apply excavates selected terrain under supported Floors. Fill is a separate road-owned solid. Use Editable Floors for excavation.",TextWrapping=TextWrapping.Wrap,Margin=new(6)});
             Button(alignment,"Reverse alignment and profile",()=>Change(()=>{var r=Model.Road;foreach(var p in r.Controls){p.Station=r.Length-p.Station;p.Left=!p.Left;(p.Before,p.After)=(p.After,p.Before);}foreach(var line in r.Markings){line.Phase=line.Dash-line.Phase-(line.End-line.Start);(line.Start,line.End)=(r.Length-line.End,r.Length-line.Start);line.Offset=-line.Offset;}r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);}));
             Button(alignment,"Allow regeneration of protected components",()=>Change(()=>Model.Road.PreservedComponentIds.Clear()));
             tabs.Items.Add(new TabItem{Header="Alignment & output",Content=alignment});
@@ -179,7 +183,7 @@ public sealed class RoadEditor:Window
     public void UpdateVisuals()
     {
         Model.Changed();var editing=(profile.Items as System.ComponentModel.IEditableCollectionView)?.CurrentEditItem;foreach(var row in rows)if(!ReferenceEquals(row,editing))row.Notify();plot.InvalidateVisual();section.InvalidateVisual();
-        try{Model.Road.Validate();status.Text=libraryOnly?"Edit a section and save it to the local library.":Model.Road.MaximumGradient>12?"Warning: road gradient exceeds 12%.":"Draft — model geometry changes only with Apply to Revit.";if(!libraryOnly)preview.Update(Model.Road,terrain);}
+        try{Model.Road.Validate();status.Text=libraryOnly?"Edit a section and save it to the local library.":Model.Road.MaximumGradient>12?"Warning: road gradient exceeds 12%.":"Draft — model geometry changes only with Apply to Revit.";if(!libraryOnly)preview.Update(Model.Road,string.IsNullOrEmpty(Model.Road.TerrainUniqueId)?Array.Empty<TerrainTriangle>():terrain);}
         catch(Exception ex){status.Text=ex.Message;}
     }
     public bool CommitEdits()

@@ -26,7 +26,7 @@ public static class JunctionController
                 var trunk=roads.Single(r=>r.Id==id);var alignment=AlignmentPicker.Pick(app,new(0,0,0));if(alignment==null)continue;
                 var origin=new V3(alignment.Segments[0].Start.X,alignment.Segments[0].Start.Y,0);foreach(var segment in alignment.Segments){segment.Start-=origin.XY;segment.End-=origin.XY;if(segment.IsArc)segment.Center-=origin.XY;}
                 var branch=new RoadDefinition{Name=trunk.Name+" branch",TerrainUniqueId=trunk.TerrainUniqueId,Origin=origin,Alignment=alignment,Section=RoadJson.Clone(trunk.Section),SectionName=trunk.SectionName,GeometryMode=trunk.GeometryMode};
-                branch.Profile.Points=[new(){Station=0},new(){Station=branch.Length}];ToposolidSampler.Sample(doc,branch);branch.Profile.Points[0].Elevation=branch.Ground[0].Elevation;branch.Profile.Points[^1].Elevation=branch.Ground[^1].Elevation;
+                ToposolidSampler.Initialize(doc,branch,trunk);
                 RoadCommand.Edit(app,branch,"Profile");if(RoadStore.All(doc).Any(r=>r.Road.Id==branch.Id)){mainId=trunk.Id;secondaryId=branch.Id;}continue;
             }
             if(window.DeleteId is { } delete)
