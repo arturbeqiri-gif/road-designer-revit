@@ -58,7 +58,6 @@ public static class JunctionBuilder
         a.Validate();b.Validate();var j=RoadJson.Clone(definition);j.DesignNotes=[];
         Metric.RequireFinite(j.Setback,j.CurbRadius,j.EndpointSnap,j.MaximumElevationDifference,j.Center.X,j.Center.Y);
         if(j.Version!=1||j.Id==Guid.Empty||string.IsNullOrWhiteSpace(j.Name)||j.RoadAId!=a.Id||j.RoadBId!=b.Id||a.Id==b.Id)throw new ArgumentException("Invalid intersection definition or road references.");
-        if(!string.IsNullOrEmpty(a.TerrainUniqueId)&&!string.IsNullOrEmpty(b.TerrainUniqueId)&&a.TerrainUniqueId!=b.TerrainUniqueId)throw new ArgumentException("Connected roads must use the same existing terrain.");
         if(j.Setback<3||j.CurbRadius<0.5||j.Setback>250||j.EndpointSnap<0||j.EndpointSnap>5||j.MaximumElevationDifference<0||j.MaximumElevationDifference>1)throw new ArgumentException("Use setbacks 3–250 m, radius ≥ 0.5 m, endpoint snap 0–5 m and elevation tolerance 0–1 m.");
         var hits=JunctionFinder.Find(a,b,j.EndpointSnap);if(hits.Count==0)throw new ArgumentException("The axes do not intersect or meet within the endpoint snap distance.");
         var hit=hits.OrderBy(h=>(h.Center-j.Center).Length).First();

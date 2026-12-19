@@ -26,35 +26,57 @@ public abstract class RoadCommand:IExternalCommand
     public static void Edit(UIApplication app,RoadDefinition road,string tab)
     {
         var doc=app.ActiveUIDocument.Document;
+        var neighbors=RoadStore.All(doc).Select(x=>x.Road).Where(r=>r.Id!=road.Id).ToList();
+        var edited=new HashSet<Guid>();
         while(true)
         {
-            var editor=new RoadEditor(road,tab,terrain:ToposolidSampler.Capture(doc,road));new WindowInteropHelper(editor).Owner=app.MainWindowHandle;
+            var editor=new RoadEditor(road,tab,neighbors:neighbors,junctions:JunctionStore.All(doc).Select(x=>x.Definition).ToList());new WindowInteropHelper(editor).Owner=app.MainWindowHandle;
             if(editor.ShowDialog()!=true)return;
             road=editor.Model.Road;
-            if(editor.PickGround)
-            {
-                try
-                {
-                    var selected=app.ActiveUIDocument.Selection.PickObject(ObjectType.Element,new CreateRoadCommand.Filter(e=>e is Toposolid),"Select Toposolid");
-                    road.TerrainUniqueId=doc.GetElement(selected).UniqueId;
-                    ToposolidSampler.Sample(doc,road,allowGaps:true);
-                }
-                catch(Autodesk.Revit.Exceptions.OperationCanceledException){}
-                tab="Alignment";continue;
-            }
+            edited.UnionWith(editor.EditedNeighbors);
             if(editor.ReplaceAlignment)
             {
-                try{var alignment=AlignmentPicker.Pick(app,road.Origin);if(alignment!=null){var candidate=RoadJson.Clone(road);double scale=alignment.Length/road.Length;candidate.Alignment=alignment;foreach(var p in candidate.Profile.Points){p.Station*=scale;p.CurveLength*=scale;}candidate.Profile.Points[^1].Station=alignment.Length;ToposolidSampler.Sample(doc,candidate,allowGaps:true);candidate.Validate();road=candidate;}}
+                try{var alignment=AlignmentPicker.Pick(app,road.Origin);if(alignment!=null){var candidate=RoadJson.Clone(road);double scale=alignment.Length/road.Length;candidate.Alignment=alignment;foreach(var p in candidate.Profile.Points){p.Station*=scale;p.CurveLength*=scale;}candidate.Profile.Points[^1].Station=alignment.Length;candidate.Ground.Clear();candidate.Validate();road=candidate;}}
                 catch(Autodesk.Revit.Exceptions.OperationCanceledException){}
                 catch(Exception ex){TaskDialog.Show("Alignment unchanged",ex.Message);}
                 tab="Preview";continue;
             }
-            if(editor.Generate)Apply(app,road);
-            else{using var t=new Transaction(doc,"Save road draft definition");t.Start();RoadStore.Save(doc,road);t.Commit();}
+            using var group=new TransactionGroup(doc,"Edit road designs");group.Start();
+            try
+            {
+                var changed=neighbors.Where(r=>edited.Contains(r.Id)).Append(road).ToList();
+                using(var tx=new Transaction(doc,"Save road definitions")){
+                    tx.Start();foreach(var item in changed)RoadStore.Save(doc,item);
+                    if(tx.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Could not save road definitions.");
+                }
+                if(editor.DeleteIntersection is Guid junctionId) JunctionService.Apply(doc,deleteId:junctionId);
+                if(editor.Generate){
+                    var pending=changed.Select(r=>r.Id).ToHashSet();
+                    var links=JunctionStore.All(doc).Select(x=>x.Definition).ToList();
+                    while(pending.Count>0){
+                        var id=pending.First();
+                        var current=RoadStore.All(doc).Single(x=>x.Road.Id==id).Road;
+                        if(!Apply(app,current)){group.RollBack();return;}
+                        var connected=new HashSet<Guid>{id};
+                        int count;
+                        do{count=connected.Count;foreach(var j in links)
+                            if(connected.Contains(j.RoadAId)||connected.Contains(j.RoadBId)){connected.Add(j.RoadAId);connected.Add(j.RoadBId);}
+                        }while(count!=connected.Count);
+                        pending.ExceptWith(connected);
+                    }
+                }
+                if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Could not commit road edits.");
+            }
+            catch{if(group.GetStatus()==TransactionStatus.Started)group.RollBack();throw;}
+            if(editor.DeleteIntersection!=null){
+                var refreshed=RoadStore.All(doc).Select(x=>x.Road).ToList();
+                road=refreshed.Single(r=>r.Id==road.Id);neighbors=refreshed.Where(r=>r.Id!=road.Id).ToList();
+                edited.Clear();tab="Preview";continue;
+            }
             return;
         }
     }
-    public static void Apply(UIApplication app,RoadDefinition road)
+    public static bool Apply(UIApplication app,RoadDefinition road)
     {
         var doc=app.ActiveUIDocument.Document;bool connected=road.JunctionCuts.Count>0||JunctionStore.All(doc).Any(j=>j.Definition.RoadAId==road.Id||j.Definition.RoadBId==road.Id);
         void Generate(ManualEditResolution resolution)
@@ -63,7 +85,7 @@ public abstract class RoadCommand:IExternalCommand
             else
             {
                 RoadGenerator.Generate(doc,road,resolution);
-                ReportTerrainGaps([road]);
+
             }
         }
         try{Generate(ManualEditResolution.RequireChoice);}
@@ -72,14 +94,9 @@ public abstract class RoadCommand:IExternalCommand
             var dialog=new TaskDialog("Manual road edits"){MainInstruction="Some generated components were edited in Revit",MainContent=conflict.Message+"\nPreserving freezes the entire affected component, across all its station chunks. Its design preview may differ from the model.",CommonButtons=TaskDialogCommonButtons.Cancel};
             if(!connected)dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Preserve manual edits","Regenerate other components; keep these components unchanged.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Replace manual edits from road parameters","The detected manual changes will be discarded.");
-            var choice=dialog.Show();if(choice==TaskDialogResult.CommandLink1&&!connected)Generate(ManualEditResolution.Preserve);else if(choice==TaskDialogResult.CommandLink2)Generate(ManualEditResolution.Overwrite);
+            var choice=dialog.Show();if(choice==TaskDialogResult.CommandLink1&&!connected)Generate(ManualEditResolution.Preserve);else if(choice==TaskDialogResult.CommandLink2)Generate(ManualEditResolution.Overwrite);else return false;
         }
-    }
-    internal static void ReportTerrainGaps(IEnumerable<RoadDefinition> roads)
-    {
-        var gaps=roads.SelectMany(r=>r.GenerationNotes.Where(n=>n.StartsWith("Uncut terrain:",StringComparison.Ordinal))
-            .Select(n=>r.Name+" - "+n)).ToList();
-        if(gaps.Count>0)TaskDialog.Show("Road Designer","Floors created. Check terrain contact in these areas:\n"+string.Join("\n",gaps));
+        return true;
     }
     protected static RoadDefinition? Choose(UIApplication app)
     {
@@ -96,27 +113,16 @@ public abstract class RoadCommand:IExternalCommand
     protected override void Run(UIApplication app)
     {
         var ui=app.ActiveUIDocument;var doc=ui.Document;
-        string terrainId="";
-        if(new FilteredElementCollector(doc).OfClass(typeof(Toposolid)).Any())
-        {
-            var dialog=new TaskDialog("Road Designer"){MainInstruction="Choose terrain for this road",CommonButtons=TaskDialogCommonButtons.Cancel};
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Select Toposolid for excavation and fill on Apply");
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Design without terrain");
-            var result=dialog.Show();
-            if(result==TaskDialogResult.CommandLink1)
-                terrainId=doc.GetElement(ui.Selection.PickObject(ObjectType.Element,new Filter(e=>e is Toposolid),"Select existing Toposolid")).UniqueId;
-            else if(result!=TaskDialogResult.CommandLink2)return;
-        }
         var alignment=AlignmentPicker.Pick(app,new V3(0,0,0));if(alignment==null)return;
         var origin=new V3(alignment.Segments[0].Start.X,alignment.Segments[0].Start.Y,0);
         foreach(var segment in alignment.Segments){segment.Start-=origin.XY;segment.End-=origin.XY;if(segment.IsArc)segment.Center-=origin.XY;}
-        var road=new RoadDefinition{Name=$"Road {RoadStore.All(doc).Count+1:00}",Origin=origin,TerrainUniqueId=terrainId,Alignment=alignment,GeometryMode=GeometryMode.EditableFloors};
+        var road=new RoadDefinition{Name=$"Road {RoadStore.All(doc).Count+1:00}",Origin=origin,Alignment=alignment,GeometryMode=GeometryMode.EditableFloors};
         ToposolidSampler.Initialize(doc,road);
         Edit(app,road,"Profile");
     }
     internal sealed class Filter(Func<Element,bool> accept):ISelectionFilter{public bool AllowElement(Element e)=>accept(e);public bool AllowReference(Reference r,XYZ p)=>false;}
 }
-[Transaction(TransactionMode.Manual)] public sealed class EditProfileCommand:RoadCommand{protected override void Run(UIApplication a){var r=Choose(a);if(r!=null){ToposolidSampler.Sample(a.ActiveUIDocument.Document,r,allowGaps:true);Edit(a,r,"Profile");}}}
+[Transaction(TransactionMode.Manual)] public sealed class EditProfileCommand:RoadCommand{protected override void Run(UIApplication a){var r=Choose(a);if(r!=null){Edit(a,r,"Profile");}}}
 [Transaction(TransactionMode.Manual)] public sealed class EditSectionCommand:RoadCommand
 {
     protected override void Run(UIApplication a)

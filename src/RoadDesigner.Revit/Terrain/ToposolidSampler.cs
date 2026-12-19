@@ -12,24 +12,12 @@ public static class ToposolidSampler
     public static void Initialize(Document doc,RoadDefinition road,RoadDefinition? trunk=null)
     {
         road.Profile.Points=[new(){Station=0},new(){Station=road.Length}];
-        Sample(doc,road,allowGaps:true);
-        var valid=road.Ground.Where(p=>p.IsAvailable).ToList();
-        double fallback=Metric.ToMetres(doc.ActiveView?.GenLevel?.ProjectElevation??0);
-        double? joint=null;
-        if(trunk!=null)
-        {
-            var ends=new[]{0d,road.Length};
-            double best=double.MaxValue;
-            foreach(double s in CorridorBuilder.Stations(trunk))
-            foreach(double end in ends)
-            {
-                double distance=(trunk.Alignment.At(s).Point+trunk.Origin.XY-road.Alignment.At(end).Point-road.Origin.XY).Length;
-                if(distance>=best)continue;
-                best=distance;joint=end;fallback=trunk.Profile.ElevationAt(s);
-            }
+        double elevation=Metric.ToMetres(doc.ActiveView?.GenLevel?.ProjectElevation??0);
+        if(trunk!=null){
+            var nearest=new[]{0d,road.Length}.Select(end=>Core.Junctions.JunctionFinder.Project(trunk,road.Alignment.At(end).Point+road.Origin.XY)).MinBy(hit=>hit.Distance);
+            elevation=trunk.Profile.ElevationAt(nearest.Station);
         }
-        foreach(var p in road.Profile.Points)
-            p.Elevation=p.Station==joint?fallback:valid.MinBy(g=>Math.Abs(g.Station-p.Station))?.Elevation??fallback;
+        foreach(var point in road.Profile.Points)point.Elevation=elevation;
     }
 
     public static int Sample(Document doc,RoadDefinition road,bool allowGaps=false)

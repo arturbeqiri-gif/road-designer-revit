@@ -4,6 +4,7 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using RoadDesigner.Core.Models;
+using RoadDesigner.Core.Junctions;
 using RoadDesigner.Core.Corridor;
 using RoadDesigner.Core.CrossSection;
 using RoadDesigner.Core.Geometry;
@@ -20,7 +21,8 @@ public sealed class RoadEditor:Window
     public RoadEditorViewModel Model { get; }
     public bool Generate { get; private set; }
     public bool ReplaceAlignment { get; private set; }
-    public bool PickGround {get;private set;}
+    public Guid? DeleteIntersection {get;private set;}
+    public HashSet<Guid> EditedNeighbors {get;}=[];
     readonly bool libraryOnly;
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(10),Foreground=Brushes.DarkSlateGray};
     readonly DataGrid lines=Grid();
@@ -37,7 +39,7 @@ public sealed class RoadEditor:Window
     List<ProfileRow> rows=[];
     bool closed;
 
-    public RoadEditor(RoadDefinition road,string tab="Profile",bool libraryOnly=false,IReadOnlyList<TerrainTriangle>? terrain=null)
+    public RoadEditor(RoadDefinition road,string tab="Profile",bool libraryOnly=false,IReadOnlyList<TerrainTriangle>? terrain=null,IReadOnlyList<RoadDefinition>? neighbors=null,IReadOnlyList<JunctionDefinition>? junctions=null)
     {
         this.libraryOnly=libraryOnly;this.terrain=terrain??[];Model=new(road);DataContext=Model;
         Title=libraryOnly?"Road Designer — Section library":"Road Designer — "+road.Name;Width=1250;Height=850;MinWidth=950;MinHeight=700;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(243,246,249));
@@ -47,6 +49,23 @@ public sealed class RoadEditor:Window
         if(!libraryOnly){Button(actions,"Save definition",()=>Finish(false));Button(actions,"Apply to Revit",()=>Finish(true));}
         var tabs=new TabControl{Margin=new(10)};root.Children.Add(tabs);
         plot=new ProfilePlot(Model){MinHeight=230,Margin=new(8),ClipToBounds=true};section=new SectionPlot(Model){Height=210,Margin=new(8),ClipToBounds=true};plot.Error+=text=>status.Text=text;
+        var roads=neighbors??[];
+        plot.Roads=roads;preview.Plan.Roads=roads;preview.Plan.Junctions=junctions??[];
+        var saved=roads.Where(r=>r.Id!=road.Id).Append(road).ToDictionary(r=>r.Id);
+        var patches=new List<(Guid,V2,List<ComponentMesh>)>();
+        foreach(var j in preview.Plan.Junctions){
+            if(!saved.TryGetValue(j.RoadAId,out var a)||!saved.TryGetValue(j.RoadBId,out var b))continue;
+            // A draft can invalidate a saved fit. Keep the stored intersection selectable for removal.
+            try{var patch=JunctionBuilder.Build(j,RoadJson.Clone(a),RoadJson.Clone(b));patches.Add((j.Id,patch.Definition.Center,patch.Meshes));}
+            catch(ArgumentException){}
+        }
+        preview.Plan.Patches=patches;
+        preview.Plan.JunctionPicked+=id=>{
+            var j=preview.Plan.Junctions.Single(item=>item.Id==id);
+            if(MessageBox.Show(this,$"Save pending road edits, remove {j.Name} and regenerate the connected roads?",j.Name,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            if(!CommitEdits())return;
+            Model.Road.Validate();DeleteIntersection=id;DialogResult=true;
+        };
         plot.Edited+=()=>Safe(()=>{if(rows.Count!=Model.Road.Profile.Points.Count){if(!CommitEdits())return;BindProfile();}QueueVisuals();});
         if(!libraryOnly)
         {
@@ -54,11 +73,8 @@ public sealed class RoadEditor:Window
             Field(alignment,"Road name","Road.Name");Field(alignment,"Starting station (m)","Road.StartingStation");Field(alignment,"Sampling interval (m)","Road.Sampling.Interval");
             alignment.Children.Add(new TextBlock{Text=$"Alignment: {road.Length:F3} m. Edits remain a draft until Save definition or Apply to Revit.",Margin=new(8)});
             alignment.Children.Add(new TextBlock{Text="Geometry output",Margin=new(5)});var mode=new ComboBox{ItemsSource=Enum.GetValues<GeometryMode>(),Width=300,Margin=new(5),HorizontalAlignment=HorizontalAlignment.Left};mode.SetBinding(ComboBox.SelectedItemProperty,new Binding("Road.GeometryMode"){Mode=BindingMode.TwoWay});alignment.Children.Add(mode);
-            alignment.Children.Add(new TextBlock{Text="EditableFloors: native slabs for the road, curbs and sidewalks. Difficult spans may use multiple Floors. Markings and fill are separate solids. DirectShape: closed solids with clean plan outlines. Mode changes apply only when you press Apply to Revit.",Margin=new(5),TextWrapping=TextWrapping.Wrap});
+            alignment.Children.Add(new TextBlock{Text="EditableFloors: native slabs for the road, curbs and sidewalks. Difficult spans may use multiple Floors. Markings are separate solids. DirectShape: closed solids with clean plan outlines. Mode changes apply only when you press Apply to Revit.",Margin=new(5),TextWrapping=TextWrapping.Wrap});
             Button(alignment,"Draw / pick a replacement alignment",()=>{if(!CommitEdits())return;ReplaceAlignment=true;DialogResult=true;});
-            Button(alignment,"Select Toposolid for excavation and fill",()=>{if(!CommitEdits())return;PickGround=true;DialogResult=true;});
-            Button(alignment,"Detach terrain",()=>Change(()=>{Model.Road.TerrainUniqueId="";Model.Road.Ground.Clear();}));
-            alignment.Children.Add(new TextBlock{Text="Apply excavates selected terrain under supported Floors. Fill is a separate road-owned solid. Use Editable Floors for excavation.",TextWrapping=TextWrapping.Wrap,Margin=new(6)});
             Button(alignment,"Reverse alignment and profile",()=>Change(()=>{var r=Model.Road;foreach(var p in r.Controls){p.Station=r.Length-p.Station;p.Left=!p.Left;(p.Before,p.After)=(p.After,p.Before);}foreach(var line in r.Markings){line.Phase=line.Dash-line.Phase-(line.End-line.Start);(line.Start,line.End)=(r.Length-line.End,r.Length-line.Start);line.Offset=-line.Offset;}r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);}));
             Button(alignment,"Allow regeneration of protected components",()=>Change(()=>Model.Road.PreservedComponentIds.Clear()));
             tabs.Items.Add(new TabItem{Header="Alignment & output",Content=alignment});
@@ -67,7 +83,6 @@ public sealed class RoadEditor:Window
             Button(bar,"Delete point",()=>Change(()=>{var p=(profile.SelectedItem as ProfileRow)?.Point??plot.SelectedPoint;if(p==null)return;if(p==Model.Road.Profile.Points[0]||p==Model.Road.Profile.Points[^1])throw new ArgumentException("End points cannot be deleted.");Model.Road.Profile.Points.Remove(p);}));
             Button(bar,"Add / edit vertical curve",EditCurve);
             Button(bar,"Smooth all PVIs",()=>Change(()=>{var points=Model.Road.Profile.Points;for(int i=1;i<points.Count-1;i++)points[i].CurveLength=Math.Min(20,0.8*Math.Min(points[i].Station-points[i-1].Station,points[i+1].Station-points[i].Station));}));
-            Button(bar,"From terrain",()=>Change(()=>{if(Model.Road.Ground.Count<2)throw new ArgumentException("No terrain profile available.");if(Model.Road.Ground.Any(p=>!p.IsAvailable))throw new ArgumentException("Ground profile has gaps. Adjust the terrain/alignment before initializing a profile from terrain; the current design was retained.");Model.Road.Profile.Points=Model.Road.Ground.Where((_,i)=>i%4==0).Select(p=>new ProfilePoint{Station=p.Station,Elevation=p.Elevation}).ToList();var end=Model.Road.Ground[^1];if(Model.Road.Profile.Points[^1].Station!=end.Station)Model.Road.Profile.Points.Add(new(){Station=end.Station,Elevation=end.Elevation});}));
             Button(bar,"Undo",()=>Restore(false));Button(bar,"Redo",()=>Restore(true));Button(bar,"Fit",plot.Fit);
             bar.Children.Add(new TextBlock{Text="Wheel: zoom · Middle drag: pan · Double-click: add",VerticalAlignment=VerticalAlignment.Center,Margin=new(8)});
             foreach(var (h,p) in new[]{("Station m","Station"),("Ground m","ExistingElevation"),("Design m","Elevation"),("Outgoing grade %","Gradient"),("Vertical curve length m","CurveLength")})profile.Columns.Add(new DataGridTextColumn{Header=h,IsReadOnly=p=="ExistingElevation",Binding=Bind(p,p=="ExistingElevation"),Width=new(1,DataGridLengthUnitType.Star)});
@@ -97,16 +112,18 @@ public sealed class RoadEditor:Window
             spacing.SetBinding(TextBox.TextProperty,Bind("Road.Spacing"));bar.Children.Add(spacing);
             Button(bar,"Refresh stations",()=>Change(()=>{}));
             bar.Children.Add(stations);
-            preview.StationPicked+=d=>{
+            preview.StationPicked+=(id,d)=>{
                 if(!CommitEdits())return;
-                stations.Text=d.ToString();
+                if(id==Model.Road.Id)stations.Text=d.ToString();
                 Safe(()=>{
-                    var dialog=new StationEditor(Model.Road,d){Owner=this};
+                    var owner=id==Model.Road.Id?Model.Road:roads.Single(r=>r.Id==id);
+                    var dialog=new StationEditor(owner,d,roads.Where(r=>r.Id!=Model.Road.Id).Append(Model.Road)){Owner=this};
                     if(dialog.ShowDialog()!=true)return;
-                    Change(()=>Model.Road.Controls=dialog.Result);
+                    if(id==Model.Road.Id)Change(()=>Model.Road.Controls=dialog.Result);
+                    else{owner.Controls=dialog.Result;owner.NeedsUpdate=true;EditedNeighbors.Add(id);preview.Plan.InvalidateRoad(id);QueueVisuals();}
                     if(dialog.ApplyRequested)Finish(true);
                 });
-                if(closed)return;
+                if(closed||id!=Model.Road.Id)return;
                 controls.SelectedItem=Model.Road.Controls.FirstOrDefault(p=>Math.Abs(p.Station-d)<.001);
                 if(controls.SelectedItem!=null)controls.ScrollIntoView(controls.SelectedItem);
             };

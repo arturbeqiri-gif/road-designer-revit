@@ -11,7 +11,8 @@ namespace RoadDesigner.UI.Controls;
 public sealed class RoadPreview:DockPanel
 {
     public event Action? RefreshRequested;
-    public event Action<double>? StationPicked;
+    internal TechnicalPlan Plan => plan;
+    public event Action<Guid,double>? StationPicked;
     readonly Dictionary<GeometryModel3D,double> markers=new();
     readonly CheckBox showSections=new(){Content="Profiles",VerticalAlignment=VerticalAlignment.Center};
     public int DisplayedMeshCount=>visual.Content is Model3DGroup group?group.Children.OfType<GeometryModel3D>().Count():0;
@@ -21,7 +22,7 @@ public sealed class RoadPreview:DockPanel
     {
         plan.Visibility=technical?Visibility.Visible:Visibility.Collapsed;
         viewport.Visibility=technical?Visibility.Collapsed:Visibility.Visible;
-        terrainToggle.Visibility=technical||road==null?Visibility.Collapsed:Visibility.Visible;
+        terrainToggle.Visibility=technical||road==null||terrain.Count==0?Visibility.Collapsed:Visibility.Visible;
         showSections.Visibility=technical||road==null?Visibility.Collapsed:Visibility.Visible;
         message.Visibility=technical?Visibility.Collapsed:Visibility.Visible;
     }
@@ -44,8 +45,8 @@ public sealed class RoadPreview:DockPanel
         Views.RoadEditor.Button(bar,"Fit view",()=>{if(plan.Visibility==Visibility.Visible)plan.Fit();else Fit();});
         Views.RoadEditor.Button(bar,"Plan",()=>Mode(true));
         Views.RoadEditor.Button(bar,"3D",()=>Mode(false));
-        plan.Picked+=d=>StationPicked?.Invoke(d);
-        var hint=new TextBlock{Text="Click a section line or label to edit   ·   Wheel zoom   ·   Drag to pan",VerticalAlignment=VerticalAlignment.Center};
+        plan.RoadPicked+=(id,d)=>StationPicked?.Invoke(id,d);
+        var hint=new TextBlock{Text="Click a section to edit  ·  Grey dashes: trimmed road  ·  ◆ Intersection options",VerticalAlignment=VerticalAlignment.Center};
         hint.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=plan});bar.Children.Add(hint);
         terrainToggle.Checked+=(_,_)=>{showTerrain=true;if(road!=null)Update(road,terrain);};terrainToggle.Unchecked+=(_,_)=>{showTerrain=false;if(road!=null)Update(road,terrain);};bar.Children.Add(terrainToggle);
         bar.Children.Add(showSections);
@@ -54,7 +55,7 @@ public sealed class RoadPreview:DockPanel
             if(VisualTreeHelper.HitTest(viewport,e.GetPosition(viewport)) is RayMeshGeometry3DHitTestResult hit&&
                hit.ModelHit is GeometryModel3D model&&markers.TryGetValue(model,out double d))
             {
-                StationPicked?.Invoke(d);e.Handled=true;
+                if(road!=null)StationPicked?.Invoke(road.Id,d);e.Handled=true;
             }
         };
         SetDock(message,Dock.Bottom);Children.Add(message);viewport.Camera=camera;viewport.Children.Add(visual);var host=new Grid();host.Children.Add(viewport);host.Children.Add(plan);Children.Add(host);

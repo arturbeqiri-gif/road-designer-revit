@@ -33,8 +33,7 @@ public static class RoadGenerator
         try
         {
             using var tx=new Transaction(doc,"Replace unprotected road components");tx.Start();
-            var terrain=ToposolidSampler.Resolve(doc,work);
-            var failures=new RoadFailures(doc,work.Id,terrain?.Id??ElementId.InvalidElementId);
+            var failures=new RoadFailures(doc,work.Id,ElementId.InvalidElementId);
             tx.SetFailureHandlingOptions(tx.GetFailureHandlingOptions().SetClearAfterRollback(true).SetFailuresPreprocessor(failures));
             var old=RoadStore.Owned(doc,work).Where(id=>!preserveIds.Contains(doc.GetElement(id).UniqueId)).ToList();
             // Delete inside the rollback-protected transaction before creating replacements.
@@ -43,11 +42,8 @@ public static class RoadGenerator
             allowed.UnionWith(annotationSession.AllowedIds);
             int internalDeleted=RoadGeometryDeletion.Delete(doc,old,allowed);
             doc.Regenerate();
-            var ground=ToposolidSampler.Capture(doc,work);
-            int missingGround=preparedMeshes==null?ToposolidSampler.Sample(ground,work,allowGaps:true):0;
             var records=new List<GeneratedComponent>(preserved);
             var outputNotes=new List<string>();
-            var cuts=new List<TerrainFit.Cut>();
             var slopeChecks=new List<(ElementId Id,ComponentMesh Mesh)>();
             foreach(var p in work.Controls.Where(p=>!p.Driveway))
             {
@@ -55,7 +51,6 @@ public static class RoadGenerator
                 if(lanes.Any(c=>work.PreservedComponentIds.Contains(c.Id)||preserved.Any(old=>old.SourceComponentIds.Contains(c.Id))))
                     throw new InvalidOperationException($"Station {p.Station:F2} m has protected pavement. Review manual edits in Alignment & output before changing this slope.");
             }
-            if(missingGround>0)outputNotes.Add($"Existing ground unavailable at {missingGround} sampling station(s). Ground profile has gaps; road solids follow the independent design profile. No terrain elevations or earthworks were extrapolated.");
             foreach(var design in meshes)
             {
                 var matId=MaterialId(doc,design);
@@ -78,8 +73,6 @@ public static class RoadGenerator
                 if(volume<=0)throw new InvalidOperationException("No valid solid volume for "+mesh.Component);
                 if(mesh.Type==ComponentType.TrafficLane&&work.Controls.Any(p=>!p.Driveway))
                     slopeChecks.Add((element.Id,mesh));
-                if(terrain!=null&&ground.Count!=0&&mesh.Type!=ComponentType.Marking)
-                    TerrainFit.Apply(doc,terrain,work,mesh,element,solids,ground,records,outputNotes,cuts);
                 var entity=new Entity(ComponentOwnership.Schema);
                 entity.Set("Json",RoadJson.Write(new{RoadId=work.Id,RoadName=work.Name,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds,Component=mesh.Component,Material=mesh.Material,StationStart=work.StartingStation+mesh.Start,StationEnd=work.StartingStation+mesh.End,Length=mesh.End-mesh.Start,Area=mesh.SurfaceArea,Volume=volume,Units="m,m²,m³",VolumeBasis="Revit closed solid"}));element.SetEntity(entity);
                 element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set($"Road {work.Id} | {mesh.Component} | {mesh.Material} | {mesh.Start:F3}–{mesh.End:F3} m | {volume:F3} m³");
@@ -90,7 +83,6 @@ public static class RoadGenerator
             {
                 throw new InvalidOperationException("Revit rolled back road generation.");
             }
-            if(terrain!=null)TerrainFit.Excavate(doc,terrain,work.Id,cuts,outputNotes);
             if(preparedMeshes==null)VerifySlopes(doc,work,slopeChecks);
             foreach(var record in preserved)if(doc.GetElement(record.UniqueId) is not { } kept||ComponentOwnership.Signature(kept)!=preservedSignatures[record.UniqueId])throw new InvalidOperationException("Revit modified a protected component while updating its neighbors. The update was rolled back.");
             // Some native Floor helper elements are created only during commit, and are not
@@ -111,6 +103,8 @@ public static class RoadGenerator
         foreach(var control in road.Controls.Where(c=>!c.Driveway))
         {
             double d=control.Station,offset=0;
+            // Inside a trim the road surface belongs to the junction. The saved section is restored on deletion.
+            if(road.JunctionCuts.Any(c=>(d>c.Start||c.Start==0)&&(d<c.End||c.End==road.Length)))continue;
             foreach(var c in control.Left?road.Section.Left:road.Section.Right)
             {
                 if(c.Type==ComponentType.TrafficLane)

@@ -46,29 +46,28 @@ public sealed class TerrainHostTest:IExternalApplication
                 Log("No terrain OK");
                 road.TerrainUniqueId=terrain.UniqueId;
                 ToposolidSampler.Initialize(doc,road);
-                if(road.Ground[0].IsAvailable||!road.Ground[^1].IsAvailable)throw new Exception("Partial coverage");
-                foreach(var p in road.Profile.Points)p.Elevation=9.96;
-                RoadGenerator.Generate(doc,road);
-                Log(string.Join(" / ",road.GenerationNotes));
-                if(Volume()>=original)throw new Exception("No excavation");
-                var surface=new TerrainSurface(ToposolidSampler.Capture(doc,road));
-                foreach(double x in new[]{6d,12,24,26})
-                foreach(double y in new[]{-5.16,5.16})
-                    if(Math.Abs(surface.Elevation(new(x,y))-10)>.0001)throw new Exception("Outside elevation changed");
-                double cut=(original-Volume())*Math.Pow(.3048,3);
-                Log($"Excavation {cut} m3; outside elevations OK");
-                if(Math.Abs(cut-40.56)>.1)throw new Exception("Unexpected excavation volume");
-                foreach(var p in road.Profile.Points)p.Elevation=11;
-                RoadGenerator.Generate(doc,road);
-                Log(string.Join(" / ",road.GenerationNotes));
-                if(!road.GeneratedComponents.Any(c=>c.Name.Contains("Ground fill"))||Math.Abs(Volume()-original)>.01)throw new Exception("Fill / restore");
-                var fills=road.GeneratedComponents.Where(c=>c.Name.Contains("Ground fill")).ToList();
-                double fill=fills.Sum(c=>doc.GetElement(c.UniqueId).get_Geometry(new Options()).OfType<Solid>().Sum(s=>s.Volume))*Math.Pow(.3048,3);
-                Log($"Fill {fill} m3");
-                if(Math.Abs(fill-173.68)>.1)throw new Exception("Unexpected fill volume");
-                road.TerrainUniqueId="";
-                RoadGenerator.Generate(doc,road);
-                if(road.GeneratedComponents.Any(c=>c.Name.Contains("Ground fill")))throw new Exception("Stale fill");
+                if(road.Ground.Count!=0)throw new Exception("Linked terrain was sampled");
+                foreach(double elevation in new[]{9.96,11.0}){
+                    foreach(var point in road.Profile.Points)point.Elevation=elevation;
+                    RoadGenerator.Generate(doc,road);
+                    if(Math.Abs(Volume()-original)>.00001)throw new Exception("Terrain volume changed");
+                    if(road.GeneratedComponents.Any(c=>c.Name.Contains("Ground fill")))throw new Exception("Unexpected fill");
+                }
+                var branch=RoadJson.Clone(road);
+                branch.Id=Guid.NewGuid();branch.Name="Branch";branch.GeometryMode=GeometryMode.DirectShape;
+                branch.Alignment.Segments=[new(){Start=new(12,0),End=new(12,25)}];
+                branch.GeneratedComponents.Clear();branch.GeneratedElementUniqueIds.Clear();branch.GeneratedAuxiliaryUniqueIds.Clear();
+                using(var tx=new Transaction(doc,"Save test branch")){
+                    tx.Start();RoadDesigner.Revit.Persistence.RoadStore.Save(doc,branch);tx.Commit();
+                }
+                var junction=new RoadDesigner.Core.Junctions.JunctionDefinition{RoadAId=road.Id,RoadBId=branch.Id,Center=new(12,0),CurbRadius=2,Setback=7};
+                RoadDesigner.Revit.Services.JunctionService.Apply(doc,junction);
+                if(RoadDesigner.Revit.Persistence.RoadStore.All(doc).Any(x=>x.Road.JunctionCuts.Count!=1))throw new Exception("Missing cut");
+                RoadDesigner.Revit.Services.JunctionService.Apply(doc,deleteId:junction.Id);
+                foreach(var entry in RoadDesigner.Revit.Persistence.RoadStore.All(doc)){
+                    if(entry.Road.JunctionCuts.Count!=0||entry.Road.GeneratedComponents.Count==0)throw new Exception("Road was not restored");
+                }
+                if(RoadDesigner.Revit.Persistence.JunctionStore.All(doc).Count!=0||Math.Abs(Volume()-original)>.00001)throw new Exception("Intersection or terrain changed unexpectedly");
                 Log("PASS");
             }
             finally{doc.Close(false);}

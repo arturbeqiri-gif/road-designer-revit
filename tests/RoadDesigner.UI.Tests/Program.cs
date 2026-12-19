@@ -39,7 +39,7 @@ static class Program
         {
             var copy=RoadJson.Clone(road);copy.Ground=[new(){Station=0,Elevation=10},new(){Station=50,IsAvailable=false},new(){Station=100,Elevation=11}];
             if(ProfileRow.GroundAt(copy,25)!=null||ProfileRow.GroundAt(copy,50)!=null||ProfileRow.GroundAt(copy,75)!=null||ProfileRow.GroundAt(copy,0)!=10||ProfileRow.GroundAt(copy,100)!=11)throw new Exception("Missing ground was interpolated");
-            var editor=new RoadEditor(copy,"Profile");editor.Show();editor.UpdateLayout();editor.UpdateVisuals();var button=Children<Button>(editor).Single(b=>b.Content?.ToString()=="From terrain");button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(editor.Model.Road.Profile.Points[1].Elevation!=12)throw new Exception("Terrain gaps replaced the design");editor.Close();
+            var editor=new RoadEditor(copy,"Profile");editor.Show();editor.UpdateLayout();editor.UpdateVisuals();if(Children<Button>(editor).Any(b=>Equals(b.Content,"From terrain")))throw new Exception("Terrain initialization is still exposed");if(editor.Model.Road.Profile.Points[1].Elevation!=12)throw new Exception("Terrain gaps replaced the design");editor.Close();
         });
         Test("Invalid section input stays inside the editor",()=>{window.Model.Road.Section.Left[0].Width=double.NaN;window.UpdateVisuals();window.UpdateLayout();window.Model.Road.Section.Left[0].Width=3.5;window.UpdateVisuals();});
         void Capture(string name){window.UpdateLayout();var bitmap=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));string path=Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(path);using var output=File.Create(Path.Combine(path,name));encoder.Save(output);}
@@ -109,6 +109,27 @@ static class Program
             auto.IsChecked=true;var refresh=Children<Button>(editor).Single(b=>b.Content?.ToString()=="Refresh preview");refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(editor.CurrentPlan==null||editor.DisplayedPreviewMeshCount==0)throw new Exception("Refresh did not rebuild the intersection");
             if(branch.Profile.Points.Count!=2||branch.JunctionCuts.Count!=0)throw new Exception("Preview mutated the source definition");Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
             var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/curved-junction-preview.png"))encoder.Save(output);editor.Close();
+        });
+        Test("Plan opens trimmed neighbor station with its own grade and edits",()=>{
+            var neighbor=RoadJson.Clone(road);neighbor.Id=Guid.NewGuid();neighbor.Name="Parallel road";
+            neighbor.Origin=new(0,35,0);neighbor.JunctionCuts.Add(new(){JunctionId=Guid.NewGuid(),Start=42,End=58});
+            var editor=new RoadEditor(road,"Preview",neighbors:[neighbor]);editor.Show();editor.UpdateLayout();
+            Children<Button>(editor).Single(b=>Equals(b.Content,"Plan")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            editor.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
+            var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(editor).Single();
+            var point=Enumerable.Range(0,(int)plan.ActualHeight/2)
+                .Select(y=>new Point(plan.ActualWidth/2,y)).First(p=>plan.Pick(p)==50);
+            bool opened=false;
+            editor.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                var dialog=editor.OwnedWindows.OfType<StationEditor>().Single();
+                opened=dialog.Title.Contains("Parallel road");
+                Children<TextBox>(dialog).First().Text="-4";
+                var save=Children<Button>(dialog).Single(b=>Equals(b.Content,"Save section"));if(save.IsEnabled)save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));else dialog.Close();
+            }));
+            plan.OpenAt(point);
+            if(!opened||!editor.EditedNeighbors.Contains(neighbor.Id)||editor.Model.Road.Controls.Any()||neighbor.Controls.Single().Slope!=-4)
+                throw new Exception("Section edit routed to wrong road");
+            editor.Close();
         });
         Test("Section directly requests road generation",()=>{
             var w=new RoadEditor(road,"Preview");

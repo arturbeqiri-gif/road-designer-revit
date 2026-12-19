@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using RoadDesigner.Core.Geometry;
+using RoadDesigner.Core.Models;
 using RoadDesigner.Core.VerticalProfile;
 using RoadDesigner.UI.ViewModels;
 namespace RoadDesigner.UI.ProfileEditor;
@@ -11,11 +12,12 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
     public event Action? Edited;
     public event Action<string>? Error;
     double zoom=1; Vector pan; Point previous; ProfilePoint? selected;
-    double minZ,maxZ;
+    public IReadOnlyList<RoadDefinition> Roads { get; set; } = [];
+    double minStation, maxStation, minZ,maxZ;
     public ProfilePoint? SelectedPoint=>selected??lastSelected;
     ProfilePoint? lastSelected;
-    Point Screen(double s,double z)=>new(55+s/Math.Max(vm.Road.Length,1)*(ActualWidth-80)*zoom+pan.X,ActualHeight-35-(z-minZ)/Math.Max(maxZ-minZ,1)*(ActualHeight-65)*zoom+pan.Y);
-    (double S,double Z) World(Point p)=>( (p.X-55-pan.X)/(ActualWidth-80)/zoom*vm.Road.Length,minZ+(ActualHeight-35+pan.Y-p.Y)/(ActualHeight-65)/zoom*Math.Max(maxZ-minZ,1));
+    Point Screen(double s,double z)=>new(55+(s-minStation)/Math.Max(maxStation-minStation,.001)*(ActualWidth-80)*zoom+pan.X,ActualHeight-35-(z-minZ)/Math.Max(maxZ-minZ,1)*(ActualHeight-65)*zoom+pan.Y);
+    (double S,double Z) World(Point p)=>( (p.X-55-pan.X)/(ActualWidth-80)/zoom*(maxStation-minStation)+minStation,minZ+(ActualHeight-35+pan.Y-p.Y)/(ActualHeight-65)/zoom*Math.Max(maxZ-minZ,1));
     public void Fit(){zoom=1;pan=new();InvalidateVisual();}
     protected override void OnRender(DrawingContext dc)
     {
@@ -26,7 +28,10 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
         base.OnRender(dc);dc.DrawRectangle(Brushes.White,new Pen(Brushes.LightGray,1),new Rect(RenderSize));
         var r=vm.Road;if(r.Profile.Points.Count<2)return;
         try{r.Profile.Validate(r.Length);}catch(ArgumentException ex){Text(dc,ex.Message,new(15,20),Brushes.Firebrick);return;}
-        var zs=r.Profile.Points.Select(p=>p.Elevation).Concat(r.Ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation)).ToArray();if(selected==null){minZ=zs.Min()-1;maxZ=zs.Max()+1;}
+        var references=RoadReferences.Crossings(r,Roads).ToList();
+        var samples=references.SelectMany(trace => trace.Points).ToList();
+        minStation=samples.Select(p=>p.X).Append(0).Min(); maxStation=samples.Select(p=>p.X).Append(r.Length).Max();
+        var zs=r.Profile.Points.Select(p=>p.Elevation).Concat(r.Ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation)).Concat(samples.Select(p=>p.Y)).ToArray();if(selected==null){minZ=zs.Min()-1;maxZ=zs.Max()+1;}
         void Line(double a,double b,double c,double d,Brush brush,double thickness=1)=>dc.DrawLine(new Pen(brush,thickness),Screen(a,b),Screen(c,d));
         for(int i=0;i<=8;i++){double s=r.Length*i/8;Line(s,minZ,s,maxZ,Brushes.WhiteSmoke);Text(dc,Metric.Station(r.StartingStation+s),new(Screen(s,minZ).X,ActualHeight-22),Brushes.Gray);double z=minZ+(maxZ-minZ)*i/8;Text(dc,$"{z:F1}",new(2,Screen(0,z).Y),Brushes.Gray);}
         if(r.Ground.Count>0)for(int i=1;i<=300;i++)
@@ -37,6 +42,17 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
         }
         for(int i=1;i<r.Ground.Count;i++)if(r.Ground[i-1].IsAvailable&&r.Ground[i].IsAvailable)Line(r.Ground[i-1].Station,r.Ground[i-1].Elevation,r.Ground[i].Station,r.Ground[i].Elevation,Brushes.ForestGreen,2);
         try{for(int i=1;i<=300;i++){double a=r.Length*(i-1)/300,b=r.Length*i/300;Line(a,r.Profile.ElevationAt(a),b,r.Profile.ElevationAt(b),Brushes.Firebrick,2);}}catch(ArithmeticException){}
+        ToolTip=references.Count==0?null:string.Join("\n",references.Select(t=>$"{t.Name}  {Metric.Station(t.Station)}   CL {t.AxisElevation:F3} m   ·   edges {t.Points[0].Y:F3} / {t.Points[^1].Y:F3} m"));
+        foreach(var trace in references)
+        {
+            for(int i=1;i<trace.Points.Count;i++){
+                var a=trace.Points[i-1]; var b=trace.Points[i];
+                Line(a.X,a.Y,b.X,b.Y,Brushes.Teal,2.5);
+            }
+            var high=trace.Points.MaxBy(p=>p.Y);
+            var label=Screen(high.X,high.Y);
+            Text(dc,$"{trace.Name}  {Metric.Station(trace.Station)}  CL {trace.AxisElevation:F3} m",new(Math.Clamp(label.X,4,Math.Max(4,ActualWidth-205)),label.Y-19),Brushes.Teal);
+        }
         foreach(var p in r.Profile.Points)dc.DrawEllipse(Brushes.Firebrick,null,Screen(p.Station,p.Elevation),5,5);
         for(int i=0;i<r.Profile.Points.Count-1;i++){var a=r.Profile.Points[i];var b=r.Profile.Points[i+1];Text(dc,$"{r.Profile.Grade(i)*100:F2}%",Screen((a.Station+b.Station)/2,(a.Elevation+b.Elevation)/2),Brushes.Firebrick);}
         Text(dc,"Elevation m · Station m · Auto vertical exaggeration",new(55,5),Brushes.DimGray);

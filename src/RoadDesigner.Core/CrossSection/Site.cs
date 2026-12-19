@@ -47,8 +47,8 @@ public static class Site
                 throw new ArgumentException("Check station, slope, transitions and required lane or curb.");
             if(p.Driveway&&(p.Start<0||p.End>r.Length||p.Width<.1||p.Rise<0||p.Rise>side.First(c=>c.Type==ComponentType.Curb).ElevationOffset))
                 throw new ArgumentException("Driveway must fit the road and existing curb height.");
-            if(r.JunctionCuts.Any(c=>p.Driveway?p.Start<c.End&&p.End>c.Start:p.Station>c.Start&&p.Station<c.End))
-                throw new ArgumentException($"Station {p.Station:F2} m is inside an intersection. Move the slope control or driveway outside the junction.");
+            if(p.Driveway&&r.JunctionCuts.Any(c=>p.Start<c.End&&p.End>c.Start))
+                throw new ArgumentException($"Station {p.Station:F2} m is inside an intersection. Move the driveway outside the junction.");
             if(r.Controls.Any(q=>q!=p&&q.Left==p.Left&&q.Driveway==p.Driveway&&(p.Driveway?q.Start<p.End&&q.End>p.Start:Math.Abs(q.Station-p.Station)<.01)))
                 throw new ArgumentException("Duplicate station or overlapping driveway.");
         }

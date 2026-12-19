@@ -140,7 +140,7 @@ Test("Every road/junction seam vertex coincides in 3D",()=>
 });
 Test("Road with two junctions regenerates as one network",()=>{var a=JunctionRoad(new(0,0),new(400,0));var b=JunctionRoad(new(100,0),new(100,100));var c=JunctionRoad(new(300,0),new(300,100));var j1=Connect(a,b);j1.Center=new(100,0);var j2=Connect(a,c);j2.Center=new(300,0);var network=JunctionNetwork.Build([a,b,c],[j1,j2],[b.Id]);if(network.Roads.Count!=3||network.Junctions.Count!=2||network.Roads.Single(r=>r.Id==a.Id).JunctionCuts.Count!=2)throw new Exception("Network propagation failed");});
 Test("Duplicate overlapping junction zones rejected",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));Reject(()=>JunctionNetwork.Build([a,b],[Connect(a,b),Connect(a,b)],[a.Id]));});
-Test("Different terrains rejected",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.TerrainUniqueId="another terrain";Reject(()=>JunctionBuilder.Build(Connect(a,b),a,b));});
+Test("Different legacy terrain links permit intersections",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.TerrainUniqueId="another terrain";JunctionBuilder.Build(Connect(a,b),a,b);});
 Test("Road arc intersections are analytic",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Alignment.Segments=[new(){Start=new(50,0),End=new(0,50),Center=new(0,0),Sweep=Math.PI/2}];b.Profile.Points[^1].Station=b.Length;var hits=JunctionFinder.Find(a,b);if(!hits.Any(h=>Math.Abs(h.Center.X-50)<1e-7))throw new Exception("Arc endpoint crossing missed");});
 Test("Curved junction approach supported",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Alignment.Segments=[new(){Start=new(0,0),End=new(100,100),Center=new(100,0),Sweep=-Math.PI/2}];b.Profile.Points[^1].Station=b.Length;var plan=JunctionBuilder.Build(Connect(a,b),a,b);if(plan.ArmCount!=3||plan.Meshes.Count!=7)throw new Exception("Curved branch not built");});
 Test("Setback auto-fits the return radius",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));var j=Connect(a,b);j.Setback=3;var plan=JunctionBuilder.Build(j,a,b);if(plan.EffectiveSetback<=9.5||plan.Definition.DesignNotes.Count==0)throw new Exception("Automatic fit did not enlarge the approach");});
@@ -238,5 +238,18 @@ Test("Curved sidewalk outside rail continues its original alignment offset",()=>
     var a=JunctionRoad(new(0,0),new(40,0));a.Alignment.Segments=[new(){Start=new(0,0),End=new(40,0),Center=new(20,0),Sweep=-Math.PI}];a.Profile.Points[^1].Station=a.Length;var hit=a.Alignment.At(25.102).Point;var d=new V2(1,1).Unit;var b=JunctionRoad(hit-d*8,hit+d*60);b.Section=TypicalSection.Preset("Rural Road");var j=Connect(a,b);j.Center=hit;j.CurbRadius=3;j.Setback=5;var plan=JunctionBuilder.Build(j,a,b);
     var pockets=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk&&m.PatchTopVertexCount%2==1).ToList();if(pockets.Count!=2)throw new Exception("Curved corner pockets were not generated");
     foreach(var mesh in pockets){CheckSolid(mesh);for(int i=1;i<mesh.PatchTopVertexCount;i+=2)Near(JunctionFinder.Project(a,mesh.Vertices[i].XY+plan.Definition.Center).Distance,5.15,1e-7);Near(JunctionFinder.Project(a,mesh.Vertices[mesh.PatchTopVertexCount-1].XY+plan.Definition.Center).Distance,5.15,1e-7);}
+});
+Test("Cross-road references include trimmed geometry and world origins",()=>{
+    var main=JunctionRoad(new(-50,0),new(50,0));main.Origin=new(100,200,0);
+    var branch=JunctionRoad(new(0,-30),new(0,0));branch.Origin=main.Origin;
+    main.Profile.Points[0].Elevation=5;main.Profile.Points[^1].Elevation=15;
+    main.JunctionCuts.Add(new(){JunctionId=Guid.NewGuid(),Start=40,End=60});
+    var section=RoadReferences.Crossings(branch,[main,branch]).Single();
+    Near(section.Station,50);Near(section.AxisElevation,10);
+    if(section.Points.Min(p=>p.X)>=30||section.Points.Max(p=>p.X)<=30)throw new Exception("Incomplete cross section at branch end");
+    var longitudinal=RoadReferences.Longitudinals(branch,30,[main]).Single();
+    Near(longitudinal.AxisElevation,10);
+    if(longitudinal.Points.Max(p=>p.Y)-longitudinal.Points.Min(p=>p.Y)<.5)throw new Exception("Missing longitudinal grade");
+    if(RoadReferences.Longitudinals(branch,0,[main]).Any())throw new Exception("Distant reference shown");
 });
 Console.WriteLine($"{passed} passed; {failed} failed");return failed==0?0:1;
