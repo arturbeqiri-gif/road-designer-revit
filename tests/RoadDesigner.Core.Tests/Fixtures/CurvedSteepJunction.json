@@ -1,0 +1,351 @@
+[
+  {
+    "Id": "f42a6d6a-fe93-4eae-bc70-d4d96379237c",
+    "Name": "Trunk",
+    "Origin": {
+      "Y": 0.0,
+      "X": 0.0,
+      "Z": 0
+    },
+    "Alignment": {
+      "Segments": [
+        {
+          "Start": {
+            "X": 0,
+            "Y": 0
+          },
+          "End": {
+            "X": 37.05366432468383,
+            "Y": -25.945255078435956
+          },
+          "Center": {
+            "X": 0,
+            "Y": 0
+          },
+          "Sweep": 0
+        },
+        {
+          "Start": {
+            "X": 37.05366432468383,
+            "Y": -25.945255078435956
+          },
+          "End": {
+            "X": 59.94712990626708,
+            "Y": -51.821610709665286
+          },
+          "Center": {
+            "X": -5.390991965293367,
+            "Y": -86.5625063558215
+          },
+          "Sweep": -0.4712388980384681
+        },
+        {
+          "Start": {
+            "X": 59.947129906267065,
+            "Y": -51.82161070966529
+          },
+          "End": {
+            "X": 81.65275880850331,
+            "Y": -92.64396143308744
+          },
+          "Center": {
+            "X": 0,
+            "Y": 0
+          },
+          "Sweep": 0
+        }
+      ]
+    },
+    "Profile": {
+      "Points": [
+        {
+          "Station": 0,
+          "Elevation": 1.030473304181874,
+          "CurveLength": 0
+        },
+        {
+          "Station": 44.537130096679775,
+          "Elevation": 5.045080694877937,
+          "CurveLength": 20
+        },
+        {
+          "Station": 77.48551715799898,
+          "Elevation": 5.120866654772415,
+          "CurveLength": 20
+        },
+        {
+          "Station": 126.34002211098957,
+          "Elevation": 4.384685307091748,
+          "CurveLength": 0
+        }
+      ]
+    },
+    "Section": {
+      "Left": [
+        {
+          "Id": "3a5c3016-22cb-490a-bcbf-3353471dd195",
+          "Type": 0,
+          "Width": 3,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "15f9cdd0-0fd8-4491-a268-cca9d548d94f",
+          "Type": 4,
+          "Width": 0.5,
+          "SlopePercent": -5,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "71afcaa4-983f-48fc-bad5-7f576148a4e1",
+          "Type": 3,
+          "Width": 0.15,
+          "SlopePercent": 0,
+          "ElevationOffset": 0.15,
+          "Thickness": 0.3,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "ba9602a1-fe71-4897-8a02-715eff9d09df",
+          "Type": 2,
+          "Width": 1.5,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        }
+      ],
+      "Right": [
+        {
+          "Id": "86c1e066-1533-483c-abc6-8c6594bb0c0f",
+          "Type": 0,
+          "Width": 3,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "94cce26c-0d3d-43df-87f6-e99fbdcc1aea",
+          "Type": 4,
+          "Width": 0.5,
+          "SlopePercent": -5,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "b99b84f1-7e68-42c5-8352-f5712e9bb23b",
+          "Type": 3,
+          "Width": 0.15,
+          "SlopePercent": 0,
+          "ElevationOffset": 0.15,
+          "Thickness": 0.3,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "4c331edf-70c2-4556-862b-3b68368abb11",
+          "Type": 2,
+          "Width": 1.5,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        }
+      ]
+    },
+    "Controls": [
+      {
+        "Station": 40,
+        "Left": true,
+        "Slope": -5,
+        "Before": 20,
+        "After": 20,
+        "Smooth": true,
+        "Driveway": false,
+        "Width": 4,
+        "Rise": 0.02,
+        "Half": 0,
+        "Start": 20,
+        "End": 60
+      },
+      {
+        "Station": 40,
+        "Left": false,
+        "Slope": 3,
+        "Before": 20,
+        "After": 20,
+        "Smooth": true,
+        "Driveway": false,
+        "Width": 4,
+        "Rise": 0.02,
+        "Half": 0,
+        "Start": 20,
+        "End": 60
+      },
+      {
+        "Station": 100,
+        "Left": true,
+        "Slope": -6,
+        "Before": 20,
+        "After": 20,
+        "Smooth": true,
+        "Driveway": false,
+        "Width": 4,
+        "Rise": 0.02,
+        "Half": 0,
+        "Start": 80,
+        "End": 120
+      },
+      {
+        "Station": 100,
+        "Left": false,
+        "Slope": 6,
+        "Before": 20,
+        "After": 20,
+        "Smooth": true,
+        "Driveway": false,
+        "Width": 4,
+        "Rise": 0.02,
+        "Half": 0,
+        "Start": 80,
+        "End": 120
+      }
+    ]
+  },
+  {
+    "Id": "33de6cd3-f523-4e6b-bd04-9904987d1bbc",
+    "Name": "Branch",
+    "Origin": {
+      "Y": -88.59695121951225,
+      "X": 36.48109756097562,
+      "Z": 0
+    },
+    "Alignment": {
+      "Segments": [
+        {
+          "Start": {
+            "X": 0,
+            "Y": 0
+          },
+          "End": {
+            "X": 33.53810506578104,
+            "Y": 17.83252678352926
+          },
+          "Center": {
+            "X": 0,
+            "Y": 0
+          },
+          "Sweep": 0
+        }
+      ]
+    },
+    "Profile": {
+      "Points": [
+        {
+          "Station": 0,
+          "Elevation": 12.245007630828344,
+          "CurveLength": 0
+        },
+        {
+          "Station": 18.813051148262097,
+          "Elevation": 8.632770550672243,
+          "CurveLength": 10.861142930955436
+        },
+        {
+          "Station": 31.677111437839248,
+          "Elevation": 5.088922268758713,
+          "CurveLength": 4.475818833927599
+        },
+        {
+          "Station": 37.98425335436589,
+          "Elevation": 4.730426287644078,
+          "CurveLength": 0
+        }
+      ]
+    },
+    "Section": {
+      "Left": [
+        {
+          "Id": "fdc6f06a-9b24-483b-87da-318e0fb7cd5d",
+          "Type": 0,
+          "Width": 2.5,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "790e936c-9b25-4ee8-ad75-9ba10e6c0e63",
+          "Type": 4,
+          "Width": 0.5,
+          "SlopePercent": -5,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "610495c3-926e-487a-a466-c1b674387ca3",
+          "Type": 3,
+          "Width": 0.15,
+          "SlopePercent": 0,
+          "ElevationOffset": 0.15,
+          "Thickness": 0.3,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "cd270e70-64bb-4e3a-a529-fb46b0d9bd11",
+          "Type": 2,
+          "Width": 1,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        }
+      ],
+      "Right": [
+        {
+          "Id": "785f8617-63df-4536-bd29-871c43e0f3a9",
+          "Type": 0,
+          "Width": 2.5,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "6d8d2c46-4c25-48b7-bea9-9c3c78739cd8",
+          "Type": 4,
+          "Width": 0.5,
+          "SlopePercent": -5,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "adc4dadc-54fe-413e-bafd-de9ec5514638",
+          "Type": 3,
+          "Width": 0.15,
+          "SlopePercent": 0,
+          "ElevationOffset": 0.15,
+          "Thickness": 0.3,
+          "Material": "Fixture surface"
+        },
+        {
+          "Id": "81e269c3-a6ab-4abc-84ba-a77269d64e2e",
+          "Type": 2,
+          "Width": 1,
+          "SlopePercent": -2,
+          "ElevationOffset": 0,
+          "Thickness": 0.15,
+          "Material": "Fixture surface"
+        }
+      ]
+    },
+    "Controls": []
+  }
+]

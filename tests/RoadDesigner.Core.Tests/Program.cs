@@ -283,4 +283,16 @@ Test("Cross-road references include trimmed geometry and world origins",()=>{
     if(longitudinal.Points.Max(p=>p.Y)-longitudinal.Points.Min(p=>p.Y)<.5)throw new Exception("Missing longitudinal grade");
     if(RoadReferences.Longitudinals(branch,0,[main]).Any())throw new Exception("Distant reference shown");
 });
+Test("Curved junction with steep approach grades remains closed and reports its actual slope",()=>{
+    var roads=RoadJson.Read<List<RoadDefinition>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","CurvedSteepJunction.json")));
+    var a=roads[0];var b=roads[1];
+    var hit=JunctionFinder.Find(a,b).Single();
+    var j=Connect(a,b);j.Center=hit.Center;j.Setback=10;j.CurbRadius=3;
+    var network=JunctionNetwork.Build(roads,[j],[a.Id,b.Id]);
+    CheckSeams(network);
+    foreach(var mesh in network.Junctions.Single().Meshes)CheckSolid(mesh);
+    var plan=network.Junctions.Single();
+    if(plan.MaximumSurfaceSlopePercent<25||plan.MaximumSurfaceSlopePercent>28)throw new Exception("Unexpected graded surface slope");
+    if(!plan.Definition.DesignNotes.Any(n=>n.Contains("Steep pavement")))throw new Exception("Missing steep surface warning");
+});
 Console.WriteLine($"{passed} passed; {failed} failed");return failed==0?0:1;

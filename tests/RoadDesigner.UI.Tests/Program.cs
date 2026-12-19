@@ -150,6 +150,19 @@ static class Program
             using(var output=File.Create("artifacts/pedestrian-branch-terrain.png"))encoder.Save(output);
             dialog.Close();
         });
+        Test("Steep curved junction preview enables Apply and displays a grading warning",()=>{
+            var roads=RoadJson.Read<List<RoadDefinition>>(File.ReadAllText("tests/RoadDesigner.Core.Tests/Fixtures/CurvedSteepJunction.json"));
+            var hit=JunctionFinder.Find(roads[0],roads[1]).Single();
+            var j=new JunctionDefinition{RoadAId=roads[0].Id,RoadBId=roads[1].Id,Center=hit.Center,CurbRadius=3,Setback=10};
+            var editor=new RoadDesigner.UI.Views.JunctionEditor(roads,[j],roads[0].Id,roads[1].Id);
+            editor.Show();editor.UpdateLayout();
+            if(!editor.Rebuild()||editor.CurrentPlan==null||editor.DisplayedPreviewMeshCount==0)
+                throw new Exception("Steep junction is still blocked");
+            if(!Children<Button>(editor).Single(b=>Equals(b.Content,"Apply network to Revit")).IsEnabled||
+               !Children<TextBlock>(editor).Any(t=>t.Text.Contains("STEEP SURFACE WARNING")))
+                throw new Exception("Missing Apply action or visible warning");
+            editor.Close();
+        });
         Test("Section directly requests road generation",()=>{
             var w=new RoadEditor(road,"Preview");
             w.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{

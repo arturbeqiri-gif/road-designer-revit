@@ -124,6 +124,7 @@ public static partial class JunctionBuilder
         }
         if((ring[0]-ring[^1]).Length<1e-7)ring.RemoveAt(ring.Count-1);
         var triangles=PolygonTriangulator.Triangulate(ring.Select(p=>p.XY-j.Center).ToList());
+        ImproveGrading(triangles,ring);
         var patch=new ComponentMesh{ComponentId=Id(j.Id,"pavement"),Type=ComponentType.TrafficLane,Thickness=thickness,Component="Intersection pavement",Material=pavementMaterial,PatchTopVertexCount=ring.Count+1,Start=0,End=0};
         double centerZ=(a.Profile.ElevationAt(hit.StationA)+b.Profile.ElevationAt(hit.StationB))/2;
         patch.Vertices.Add(new(0,0,centerZ));patch.Vertices.AddRange(ring.Select(p=>new V3(p.X-j.Center.X,p.Y-j.Center.Y,p.Z)));
@@ -132,7 +133,13 @@ public static partial class JunctionBuilder
         {
             int x=i+1,y=(i+1)%ring.Count+1;patch.PatchBoundary.Add(x);patch.Faces.Add((x,n+x,n+y));patch.Faces.Add((x,n+y,y));
         }
-        bool star=Enumerable.Range(0,ring.Count).All(i=>(ring[(i+1)%ring.Count].XY-ring[i].XY).Cross(j.Center-ring[i].XY)>1e-7);
+        double Slope(V3 a,V3 b,V3 c){
+            var normal=(b-a).Cross(c-a);
+            return Math.Sqrt(normal.X*normal.X+normal.Y*normal.Y)/Math.Abs(normal.Z)*100;
+        }
+        bool star=Enumerable.Range(0,ring.Count).All(i=>
+            (ring[(i+1)%ring.Count].XY-ring[i].XY).Cross(j.Center-ring[i].XY)>1e-7 &&
+            Slope(new(j.Center.X,j.Center.Y,centerZ),ring[i],ring[(i+1)%ring.Count])<=25);
         bool inserted=star;
         if(star){for(int i=0;i<ring.Count;i++)Top(0,i+1,(i+1)%ring.Count+1);}
         else
@@ -153,7 +160,8 @@ public static partial class JunctionBuilder
         void Top(int x,int y,int z){if((patch.Vertices[y].XY-patch.Vertices[x].XY).Cross(patch.Vertices[z].XY-patch.Vertices[x].XY)<1e-9)return;patch.Faces.Add((x,y,z));patch.Faces.Add((n+x,n+z,n+y));patch.SurfaceArea+=(patch.Vertices[y]-patch.Vertices[x]).Cross(patch.Vertices[z]-patch.Vertices[x]).Length/2;}
         Orient(patch);
         double maximumSlope=patch.Faces.Where(f=>f.A<n&&f.B<n&&f.C<n).Max(f=>{var normal=(patch.Vertices[f.B]-patch.Vertices[f.A]).Cross(patch.Vertices[f.C]-patch.Vertices[f.A]);return Math.Sqrt(normal.X*normal.X+normal.Y*normal.Y)/Math.Abs(normal.Z)*100;});
-        if(!double.IsFinite(maximumSlope)||maximumSlope>25)throw new ArgumentException("The intersection pavement has a surface slope above 25%. Adjust the profiles or increase the approach setback.");
+        if(!double.IsFinite(maximumSlope))throw new ArgumentException("Intersection grading contains a vertical or degenerate pavement face. Adjust the approach geometry.");
+        if(maximumSlope>25)j.DesignNotes.Add($"Steep pavement: {maximumSlope:F2}%. Review the longitudinal profiles and cross slopes before applying.");
         var cuts=new Dictionary<Guid,JunctionCut>();foreach(var road in new[]{a,b})
         {var station=road.Id==a.Id?hit.StationA:hit.StationB;var used=arms.Where(x=>x.Road.Id==road.Id).ToList();cuts[road.Id]=new(){JunctionId=j.Id,Start=used.FirstOrDefault(x=>x.Sign<0) is { } negative?station-negative.CutDistance:0,End=used.FirstOrDefault(x=>x.Sign>0) is { } positive?station+positive.CutDistance:road.Length};}
         return new(){Definition=j,Meshes=new[]{patch}.Concat(returns).ToList(),Cuts=cuts,ArmCount=arms.Count,MaximumSurfaceSlopePercent=maximumSlope,EffectiveSetback=arms.Max(arm=>arm.CutDistance),Kind=arms.Count==4?"X crossing":Math.Abs(arms.Where(x=>x.Road.Id==(endA?a.Id:b.Id)).First().CenterDirection.Dot((endA?b:a).Alignment.At(endA?hit.StationB:hit.StationA).Tangent))<0.1?"T branch":"Y branch"};

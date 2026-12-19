@@ -108,3 +108,9 @@ See [SIMPLE_CAPS_AND_SLABS.md](SIMPLE_CAPS_AND_SLABS.md) for usage and native/co
 - Artifacts under `%LOCALAPPDATA%\RevitRoadDesigner\HostTests\2027`: `RoadDesigner-sidewalk-contact.rvt`, `sidewalk-contact-unified - 3D View - Sidewalk contact and unified road slabs.png`, `RoadDesigner-spot-annotations.rvt`. The source user RVT was copied for testing and was not saved by the runner.
 
 See [ANNOTATIONS_AND_SIDEWALK_CONTACT.md](ANNOTATIONS_AND_SIDEWALK_CONTACT.md) for current behavior. This supersedes the historical straight sidewalk cap. Other unsupported dependent annotation/constraint types retain rollback protection; this is not a general rehosting API for every Revit annotation.
+
+## Curved steep branch grading — 2026-12-19
+
+The saved reproduction uses Road 01 / Road 03, stations 101.560 / 37.984 m, radius 3 m and approach 10 m. The former triangulation rejected the junction above 25%. Interior diagonal changes and boundary-derived grading reduce the peak to 27.6209467%. This remains a steep design and the editor displays its warning while allowing Apply.
+
+Core 81/81 and WPF 19/19 passed. The regression checks closed solids, all approach seam vertices, actual slope reporting and an enabled Apply action with a visible warning. Actual Revit 2027.4 (27.4.0.31) generated and saved the junction on a separate copy of the model. Result is under LocalAppData/RevitRoadDesigner/HostTests/2027/slope-fixed-20261219T200408/input.txt. The original user model was not edited by the host test.
