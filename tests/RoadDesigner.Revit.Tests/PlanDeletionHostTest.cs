@@ -49,7 +49,11 @@ public sealed class PlanDeletionHostTest : IExternalApplication
             var blank=ui.Application.NewProjectDocument(UnitSystem.Metric);
             try{
                 using(var tx=new Transaction(blank,"Fixture level")){
-                    tx.Start();Level.Create(blank,0);tx.Commit();
+                    tx.Start();var level=Level.Create(blank,0);
+                    var type=new FilteredElementCollector(blank).OfClass(typeof(ToposolidType)).FirstElementId();
+                    XYZ Ground(double x,double y)=>new(Metric.ToFeet(x),Metric.ToFeet(y),Metric.ToFeet(.01*x+.02*y));
+                    Toposolid.Create(blank,new List<XYZ>{Ground(-60,-45),Ground(60,-45),Ground(60,45),Ground(-60,45)},type,level.Id);
+                    tx.Commit();
                 }
                 blank.SaveAs(fixture);
             }finally{blank.Close(false);}
@@ -60,6 +64,15 @@ public sealed class PlanDeletionHostTest : IExternalApplication
                 Profile=new(){Points=[new(){Station=0,Elevation=2},new(){Station=(end-start).Length,Elevation=2}]}};
             var a=Road("East-West",new(-40,0),new(40,0),GeometryMode.EditableFloors);
             var b=Road("South-North",new(0,-30),new(0,30),GeometryMode.DirectShape);
+            b.Section=RoadDesigner.Core.CrossSection.TypicalSection.Preset("Pedestrian Road");
+            b.Controls.Add(new(){Station=12,Left=true,Slope=-4,Before=5,After=5});
+            var surface=RoadDesigner.Revit.Terrain.ToposolidSampler.DisplaySurface(doc);
+            var along=ProfileGround.Along(surface,b);var across=ProfileGround.Across(surface,b,12);
+            if(along.Any(p=>!p.IsAvailable)||across.Any(p=>!p.IsAvailable)||
+                Math.Abs(along[0].Elevation+.6)>.001||Math.Abs(across[0].Elevation-(-.36+.01*across[0].Station))>.001)
+                throw new Exception("Terrain profile does not match the fixture plane");
+            var topo=(Toposolid)new FilteredElementCollector(doc).OfClass(typeof(Toposolid)).FirstElement();
+            double initialVolume=topo.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED).AsDouble();
             var roads=new[]{a,b};
             foreach(var road in roads)RoadGenerator.Generate(doc,road);
             var baseline=roads.ToDictionary(r=>r.Id,r=>Geometry(doc,r));
@@ -113,6 +126,8 @@ public sealed class PlanDeletionHostTest : IExternalApplication
                 Log($"{r.Name}: {r.Length:F1} m, {baseline[r.Id].Length} component signatures restored.");
             }
             doc.Save();
+            if(Math.Abs(topo.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED).AsDouble()-initialVolume)>.00001)
+                throw new Exception("Terrain volume changed during road editing");
             Log("PASS: plan deletion restored both full road solids and removed junction geometry.");
         }catch(Exception ex){Log("FAIL: "+ex);}
     }

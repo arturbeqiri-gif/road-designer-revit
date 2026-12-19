@@ -12,6 +12,7 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
     public event Action? Edited;
     public event Action<string>? Error;
     double zoom=1; Vector pan; Point previous; ProfilePoint? selected;
+    public List<GroundPoint>? Ground {get;set;}
     public IReadOnlyList<RoadDefinition> Roads { get; set; } = [];
     double minStation, maxStation, minZ,maxZ;
     public ProfilePoint? SelectedPoint=>selected??lastSelected;
@@ -29,18 +30,19 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
         var r=vm.Road;if(r.Profile.Points.Count<2)return;
         try{r.Profile.Validate(r.Length);}catch(ArgumentException ex){Text(dc,ex.Message,new(15,20),Brushes.Firebrick);return;}
         var references=RoadReferences.Crossings(r,Roads).ToList();
+        var ground=Ground??r.Ground;
         var samples=references.SelectMany(trace => trace.Points).ToList();
         minStation=samples.Select(p=>p.X).Append(0).Min(); maxStation=samples.Select(p=>p.X).Append(r.Length).Max();
-        var zs=r.Profile.Points.Select(p=>p.Elevation).Concat(r.Ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation)).Concat(samples.Select(p=>p.Y)).ToArray();if(selected==null){minZ=zs.Min()-1;maxZ=zs.Max()+1;}
+        var zs=r.Profile.Points.Select(p=>p.Elevation).Concat(ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation)).Concat(samples.Select(p=>p.Y)).ToArray();if(selected==null){minZ=zs.Min()-1;maxZ=zs.Max()+1;}
         void Line(double a,double b,double c,double d,Brush brush,double thickness=1)=>dc.DrawLine(new Pen(brush,thickness),Screen(a,b),Screen(c,d));
         for(int i=0;i<=8;i++){double s=r.Length*i/8;Line(s,minZ,s,maxZ,Brushes.WhiteSmoke);Text(dc,Metric.Station(r.StartingStation+s),new(Screen(s,minZ).X,ActualHeight-22),Brushes.Gray);double z=minZ+(maxZ-minZ)*i/8;Text(dc,$"{z:F1}",new(2,Screen(0,z).Y),Brushes.Gray);}
-        if(r.Ground.Count>0)for(int i=1;i<=300;i++)
+        if(ground.Count>0)for(int i=1;i<=300;i++)
         {
             double a=r.Length*(i-1)/300,b=r.Length*i/300,da=r.Profile.ElevationAt(a),db=r.Profile.ElevationAt(b);
-            if(ProfileRow.GroundAt(r,a) is not double ga||ProfileRow.GroundAt(r,b) is not double gb)continue;
+            if(ProfileRow.GroundAt(ground,a) is not double ga||ProfileRow.GroundAt(ground,b) is not double gb)continue;
             var path=new StreamGeometry();using(var context=path.Open()){context.BeginFigure(Screen(a,ga),true,true);context.LineTo(Screen(b,gb),true,false);context.LineTo(Screen(b,db),true,false);context.LineTo(Screen(a,da),true,false);}dc.DrawGeometry(new SolidColorBrush(da>ga?Color.FromArgb(45,205,155,60):Color.FromArgb(45,70,135,185)),null,path);
         }
-        for(int i=1;i<r.Ground.Count;i++)if(r.Ground[i-1].IsAvailable&&r.Ground[i].IsAvailable)Line(r.Ground[i-1].Station,r.Ground[i-1].Elevation,r.Ground[i].Station,r.Ground[i].Elevation,Brushes.ForestGreen,2);
+        for(int i=1;i<ground.Count;i++)if(ground[i-1].IsAvailable&&ground[i].IsAvailable)Line(ground[i-1].Station,ground[i-1].Elevation,ground[i].Station,ground[i].Elevation,Brushes.ForestGreen,2);
         try{for(int i=1;i<=300;i++){double a=r.Length*(i-1)/300,b=r.Length*i/300;Line(a,r.Profile.ElevationAt(a),b,r.Profile.ElevationAt(b),Brushes.Firebrick,2);}}catch(ArithmeticException){}
         ToolTip=references.Count==0?null:string.Join("\n",references.Select(t=>$"{t.Name}  {Metric.Station(t.Station)}   CL {t.AxisElevation:F3} m   ·   edges {t.Points[0].Y:F3} / {t.Points[^1].Y:F3} m"));
         foreach(var trace in references)
@@ -55,8 +57,8 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
         }
         foreach(var p in r.Profile.Points)dc.DrawEllipse(Brushes.Firebrick,null,Screen(p.Station,p.Elevation),5,5);
         for(int i=0;i<r.Profile.Points.Count-1;i++){var a=r.Profile.Points[i];var b=r.Profile.Points[i+1];Text(dc,$"{r.Profile.Grade(i)*100:F2}%",Screen((a.Station+b.Station)/2,(a.Elevation+b.Elevation)/2),Brushes.Firebrick);}
-        Text(dc,"Elevation m · Station m · Auto vertical exaggeration",new(55,5),Brushes.DimGray);
-        int missing=r.Ground.Count(p=>!p.IsAvailable);if(missing>0)Text(dc,$"Existing ground unavailable at {missing} samples; gaps are not interpolated.",new(55,21),Brushes.DarkOrange);
+        Text(dc,"Elevation m · Station m · Design (red) · Existing terrain (green)",new(55,5),Brushes.DimGray);
+        int missing=ground.Count(p=>!p.IsAvailable);if(missing>0)Text(dc,$"Existing ground unavailable at {missing} samples; gaps are not interpolated.",new(55,21),Brushes.DarkOrange);
     }
     internal static void Text(DrawingContext dc,string text,Point p,Brush brush)=>dc.DrawText(new FormattedText(text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),11,brush,1),p);
     protected override void OnMouseWheel(MouseWheelEventArgs e){zoom=Math.Clamp(zoom*(e.Delta>0?1.15:1/1.15),0.5,12);InvalidateVisual();}
@@ -66,6 +68,7 @@ public sealed class ProfilePlot(RoadEditorViewModel vm) : FrameworkElement
 }
 public sealed class SectionPlot(RoadEditorViewModel vm):FrameworkElement
 {
+    public TerrainSurface? Surface {get;set;}
     protected override void OnRender(DrawingContext dc)
     {
         try{RenderSection(dc);}catch(Exception ex){ProfilePlot.Text(dc,ex.Message,new(15,20),Brushes.Firebrick);}
@@ -75,20 +78,32 @@ public sealed class SectionPlot(RoadEditorViewModel vm):FrameworkElement
         dc.DrawRectangle(Brushes.White,null,new Rect(RenderSize));var s=vm.Road.Section;
         try{s.Validate();}catch(ArgumentException ex){ProfilePlot.Text(dc,ex.Message,new(15,20),Brushes.Firebrick);return;}
         double width=Math.Max(1,s.Left.Sum(c=>c.Width)+s.Right.Sum(c=>c.Width));double scale=(ActualWidth-80)/width;double center=40+s.Left.Sum(c=>c.Width)*scale;
+        var ground=Surface==null?[]:ProfileGround.Across(Surface,vm.Road,0);
+        double datum=vm.Road.Profile.ElevationAt(0);
+        var allZ=ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation-datum).Append(0).ToList();
+        foreach(var side in new[]{s.Left,s.Right}){
+            double z=0;foreach(var c in side){z+=c.ElevationOffset;allZ.Add(z);z+=c.Width*c.SlopePercent/100;allZ.Add(z-c.Thickness);allZ.Add(z);}
+        }
+        double sy=Math.Min(scale,85/Math.Max(.01,allZ.Max()-allZ.Min()));
+        double zero=65+(allZ.Max()+allZ.Min())*sy/2;
         dc.DrawLine(new Pen(Brushes.LightGray,1),new(center,10),new(center,ActualHeight));
         foreach(var (list,sign) in new[]{(s.Left,-1),(s.Right,1)})
         {
             double x=0,z=0;int index=0;
             foreach(var c in list)
             {
-                z+=c.ElevationOffset;double end=z+c.Width*c.SlopePercent/100;Point a=new(center+sign*x*scale,85-z*scale),b=new(center+sign*(x+c.Width)*scale,85-end*scale);
-                var path=new StreamGeometry();using(var context=path.Open()){context.BeginFigure(a,true,true);context.LineTo(b,true,false);context.LineTo(new(b.X,b.Y+c.Thickness*scale),true,false);context.LineTo(new(a.X,a.Y+c.Thickness*scale),true,false);}
+                z+=c.ElevationOffset;double end=z+c.Width*c.SlopePercent/100;Point a=new(center+sign*x*scale,zero-z*sy),b=new(center+sign*(x+c.Width)*scale,zero-end*sy);
+                var path=new StreamGeometry();using(var context=path.Open()){context.BeginFigure(a,true,true);context.LineTo(b,true,false);context.LineTo(new(b.X,b.Y+c.Thickness*sy),true,false);context.LineTo(new(a.X,a.Y+c.Thickness*sy),true,false);}
                 var brush=c.Type==Core.CrossSection.ComponentType.TrafficLane?Brushes.DimGray:Brushes.LightSlateGray;dc.DrawGeometry(brush,new Pen(Brushes.White,1),path);
                 string label=$"{c.Width:F2} m / {c.SlopePercent:F1}%";double labelY=130+index%3*20,labelX=(a.X+b.X)/2;
                 var text=new FormattedText(label,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),11,Brushes.Black,1);
                 dc.DrawLine(new Pen(Brushes.LightGray,1),new(labelX,Math.Max(a.Y,b.Y)+5),new(labelX,labelY-2));dc.DrawText(text,new(labelX-text.Width/2,labelY));x+=c.Width;z=end;index++;
             }
         }
-        ProfilePlot.Text(dc,"Typical section · vertical and horizontal scale equal · centreline reference",new(20,10),Brushes.DimGray);
+        for(int i=1;i<ground.Count;i++){
+            var a=ground[i-1];var b=ground[i];if(a.IsAvailable&&b.IsAvailable)
+                dc.DrawLine(new Pen(Brushes.ForestGreen,2),new(center+a.Station*scale,zero-(a.Elevation-datum)*sy),new(center+b.Station*scale,zero-(b.Elevation-datum)*sy));
+        }
+        ProfilePlot.Text(dc,Surface==null?"Typical section":$"Typical section at {Metric.Station(vm.Road.StartingStation)} · Terrain (green)",new(20,10),Brushes.DimGray);
     }
 }

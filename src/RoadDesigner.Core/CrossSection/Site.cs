@@ -35,6 +35,14 @@ public static class Site
         side.Insert(index,new(){Type=type,Width=.5,Thickness=gutter?.15:.2,SlopePercent=gutter?-5:-2,Material=gutter?"Road Designer - Concrete gutter":"Road Designer - Grass"});
     }
 
+    // Lane overrides retain their original meaning. On a path, adjust its walking surface instead.
+    public static ComponentType? SlopeSurface(IReadOnlyList<SectionComponent> side)
+    {
+        if(side.Count==0)return null;
+        foreach(var type in new[]{ComponentType.TrafficLane,ComponentType.Sidewalk,ComponentType.Shoulder})
+            if(side.Any(c=>c.Type==type))return type;
+        return side[0].Type;
+    }
     public static void Validate(RoadDefinition r)
     {
         if(!double.IsFinite(r.Spacing)||r.Spacing<.1||r.Length/r.Spacing>10000)throw new ArgumentException("Use spacing >= 0.1 m and at most 10000 sections.");
@@ -43,7 +51,7 @@ public static class Site
             Geometry.Metric.RequireFinite(p.Station,p.Before,p.After,p.Width,p.Rise,p.Slope);
             var side=p.Left?r.Section.Left:r.Section.Right;
             if(p.Station<0||p.Station>r.Length||Math.Min(p.Before,p.After)<.05||Math.Abs(p.Slope)>25||
-               !side.Any(c=>c.Type==(p.Driveway?ComponentType.Curb:ComponentType.TrafficLane)))
+               !side.Any(c=>c.Type==(p.Driveway?ComponentType.Curb:SlopeSurface(side))))
                 throw new ArgumentException("Check station, slope, transitions and required lane or curb.");
             if(p.Driveway&&(p.Start<0||p.End>r.Length||p.Width<.1||p.Rise<0||p.Rise>side.First(c=>c.Type==ComponentType.Curb).ElevationOffset))
                 throw new ArgumentException("Driveway must fit the road and existing curb height.");
@@ -75,7 +83,7 @@ public static class Site
         foreach(var c in left?r.Section.Left:r.Section.Right)
         {
             double slope=c.SlopePercent;
-            if(c.Type==ComponentType.TrafficLane)
+            if((a!=null||b!=null)&&c.Type==SlopeSurface(left?r.Section.Left:r.Section.Right))
                 slope+=(x*((a?.Slope??slope)-slope)+y*((b?.Slope??slope)-slope))/Math.Max(1,x+y);
             h+=c.ElevationOffset;
             if(c.Type==ComponentType.Curb&&drive!=null)h+=drive.Weight(d)*(drive.Rise-c.ElevationOffset);

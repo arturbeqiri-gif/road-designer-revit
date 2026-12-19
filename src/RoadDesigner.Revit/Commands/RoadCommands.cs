@@ -28,9 +28,10 @@ public abstract class RoadCommand:IExternalCommand
         var doc=app.ActiveUIDocument.Document;
         var neighbors=RoadStore.All(doc).Select(x=>x.Road).Where(r=>r.Id!=road.Id).ToList();
         var edited=new HashSet<Guid>();
+        var surface=ToposolidSampler.DisplaySurface(doc);
         while(true)
         {
-            var editor=new RoadEditor(road,tab,neighbors:neighbors,junctions:JunctionStore.All(doc).Select(x=>x.Definition).ToList());new WindowInteropHelper(editor).Owner=app.MainWindowHandle;
+            var editor=new RoadEditor(road,tab,surface:surface,neighbors:neighbors,junctions:JunctionStore.All(doc).Select(x=>x.Definition).ToList());new WindowInteropHelper(editor).Owner=app.MainWindowHandle;
             if(editor.ShowDialog()!=true)return;
             road=editor.Model.Road;
             edited.UnionWith(editor.EditedNeighbors);

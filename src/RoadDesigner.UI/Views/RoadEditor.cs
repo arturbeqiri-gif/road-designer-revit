@@ -30,6 +30,7 @@ public sealed class RoadEditor:Window
     readonly ComboBox stations=new(){Width=110,IsEditable=true,Margin=new(4)};
     readonly DataGrid profile=Grid(),left=Grid(),right=Grid();
     readonly ProfilePlot plot;
+    readonly TerrainSurface? surface;
     readonly SectionPlot section;
     readonly RoadPreview preview=new();
     readonly IReadOnlyList<TerrainTriangle> terrain;
@@ -39,16 +40,16 @@ public sealed class RoadEditor:Window
     List<ProfileRow> rows=[];
     bool closed;
 
-    public RoadEditor(RoadDefinition road,string tab="Profile",bool libraryOnly=false,IReadOnlyList<TerrainTriangle>? terrain=null,IReadOnlyList<RoadDefinition>? neighbors=null,IReadOnlyList<JunctionDefinition>? junctions=null)
+    public RoadEditor(RoadDefinition road,string tab="Profile",bool libraryOnly=false,IReadOnlyList<TerrainTriangle>? terrain=null,IReadOnlyList<RoadDefinition>? neighbors=null,IReadOnlyList<JunctionDefinition>? junctions=null,TerrainSurface? surface=null)
     {
-        this.libraryOnly=libraryOnly;this.terrain=terrain??[];Model=new(road);DataContext=Model;
+        this.surface=surface;this.libraryOnly=libraryOnly;this.terrain=terrain??[];Model=new(road);DataContext=Model;
         Title=libraryOnly?"Road Designer — Section library":"Road Designer — "+road.Name;Width=1250;Height=850;MinWidth=950;MinHeight=700;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(243,246,249));
         var root=new DockPanel();Content=root;var footer=new DockPanel();DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         var actions=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);footer.Children.Add(status);
         Button(actions,libraryOnly?"Close":"Cancel",Close);
         if(!libraryOnly){Button(actions,"Save definition",()=>Finish(false));Button(actions,"Apply to Revit",()=>Finish(true));}
         var tabs=new TabControl{Margin=new(10)};root.Children.Add(tabs);
-        plot=new ProfilePlot(Model){MinHeight=230,Margin=new(8),ClipToBounds=true};section=new SectionPlot(Model){Height=210,Margin=new(8),ClipToBounds=true};plot.Error+=text=>status.Text=text;
+        plot=new ProfilePlot(Model){MinHeight=230,Margin=new(8),ClipToBounds=true};section=new SectionPlot(Model){Surface=libraryOnly?null:surface,Height=210,Margin=new(8),ClipToBounds=true};plot.Error+=text=>status.Text=text;
         var roads=neighbors??[];
         plot.Roads=roads;preview.Plan.Roads=roads;preview.Plan.Junctions=junctions??[];
         var saved=roads.Where(r=>r.Id!=road.Id).Append(road).ToDictionary(r=>r.Id);
@@ -126,7 +127,7 @@ public sealed class RoadEditor:Window
                 if(id==Model.Road.Id)stations.Text=d.ToString();
                 Safe(()=>{
                     var owner=id==Model.Road.Id?Model.Road:roads.Single(r=>r.Id==id);
-                    var dialog=new StationEditor(owner,d,roads.Where(r=>r.Id!=Model.Road.Id).Append(Model.Road)){Owner=this};
+                    var dialog=new StationEditor(owner,d,roads.Where(r=>r.Id!=Model.Road.Id).Append(Model.Road),surface){Owner=this};
                     if(dialog.ShowDialog()!=true)return;
                     if(id==Model.Road.Id)Change(()=>Model.Road.Controls=dialog.Result);
                     else{owner.Controls=dialog.Result;owner.NeedsUpdate=true;EditedNeighbors.Add(id);preview.Plan.InvalidateRoad(id);QueueVisuals();}
@@ -200,7 +201,7 @@ public sealed class RoadEditor:Window
         Hook(grid);panel.Children.Add(grid);
     }
     void LoadPresets(){presets.ItemsSource=library.Load();presets.SelectedIndex=0;}
-    void BindProfile(){var point=(profile.SelectedItem as ProfileRow)?.Point;rows=Model.Road.Profile.Points.Select(p=>new ProfileRow(Model.Road,p)).ToList();profile.ItemsSource=rows;profile.SelectedItem=rows.FirstOrDefault(r=>r.Point==point);}
+    void BindProfile(){var point=(profile.SelectedItem as ProfileRow)?.Point;if(surface!=null)plot.Ground=ProfileGround.Along(surface,Model.Road);rows=Model.Road.Profile.Points.Select(p=>new ProfileRow(Model.Road,p,plot.Ground)).ToList();profile.ItemsSource=rows;profile.SelectedItem=rows.FirstOrDefault(r=>r.Point==point);}
     void BindAll(){Model.Rebind();BindProfile();left.ItemsSource=Model.Road.Section.Left;right.ItemsSource=Model.Road.Section.Right;
         lines.ItemsSource=null;lines.ItemsSource=Model.Road.Markings;
         controls.ItemsSource=null;controls.ItemsSource=Model.Road.Controls;

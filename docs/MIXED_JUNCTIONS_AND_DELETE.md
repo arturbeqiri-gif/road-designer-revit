@@ -4,7 +4,7 @@
 
 Urban, Rural and Pedestrian roads can connect without requiring identical optional curbs/sidewalks. Existing junction settings and the explicit Apply workflow are retained.
 
-Return bands interpolate width, elevation offset, cross slope and thickness when both connected sides include the component. An absent curb can taper to a closed tip. **Current sidewalk correction:** a missing adjoining sidewalk is handled by filling the pocket up to the actual curb intersection with the source sidewalk's outside offset. See [ANNOTATIONS_AND_SIDEWALK_CONTACT.md](ANNOTATIONS_AND_SIDEWALK_CONTACT.md). Compatible pavement halves combine across the axis as described in SIMPLE_CAPS_AND_SLABS.md.
+Matching layouts interpolate width, elevation and thickness around the return. With different layouts, the bands end against the other approach, including pedestrian branches. See [sidewalk contact](ANNOTATIONS_AND_SIDEWALK_CONTACT.md).
 
 Pedestrian paving next to the centerline is accepted as junction pavement. The central pavement uses the main road's material; approach materials outside the junction are retained, and differing pavement materials are reported in design notes. Returns use their first available side's material.
 

@@ -11,6 +11,7 @@ public sealed class StationEditor:Window
 {
     readonly RoadDefinition draft;
     readonly double station;
+    readonly List<Core.VerticalProfile.GroundPoint> ground;
     readonly List<ReferenceTrace> references;
     readonly Canvas drawing=new(){Height=245,Background=Brushes.White};
     readonly TextBlock notice=new(){Margin=new(12),Foreground=Brushes.Firebrick,TextWrapping=TextWrapping.Wrap};
@@ -18,26 +19,29 @@ public sealed class StationEditor:Window
     readonly List<Action> readers=[];
     public bool ApplyRequested {get;private set;}
     public List<LocalSection> Result=>draft.Controls;
-    public StationEditor(RoadDefinition road,double d,IEnumerable<RoadDefinition>? roads=null)
+    public StationEditor(RoadDefinition road,double d,IEnumerable<RoadDefinition>? roads=null,TerrainSurface? surface=null)
     {
+        ground=surface==null?[]:ProfileGround.Across(surface,road,d);
         references=RoadReferences.Longitudinals(road,d,roads??[]).ToList();
         draft=RoadJson.Clone(road);station=d;
         Title=$"{road.Name}    /    Cross section   {Metric.Station(road.StartingStation+d)}    |    Axis {road.Profile.ElevationAt(d):F3} m";
         Width=930;MinWidth=790;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         Background=Brushes.WhiteSmoke; FontFamily=new FontFamily("Segoe UI");
-        var root=new StackPanel{Margin=new(18)};Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}; MaxHeight=SystemParameters.WorkArea.Height;
+        var layout=new DockPanel{Margin=new(12)};Content=layout;MaxHeight=SystemParameters.WorkArea.Height;
+        var editPanel=new StackPanel();DockPanel.SetDock(editPanel,Dock.Bottom);layout.Children.Add(editPanel);
+        var root=new StackPanel();layout.Children.Add(new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         var header=new DockPanel{Background=new SolidColorBrush(Color.FromRgb(32,57,73)),LastChildFill=true};
         header.Children.Add(new TextBlock{Text=draft.Name+"   /   CROSS SECTION",FontSize=14,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,Margin=new(14,12,20,12)});
         header.Children.Add(new TextBlock{Text=$"STA  {Metric.Station(road.StartingStation+d)}      CL  {road.Profile.ElevationAt(d):F3} m",HorizontalAlignment=HorizontalAlignment.Right,FontFamily=new FontFamily("Consolas"),Foreground=Brushes.White,FontSize=15,Margin=new(12)});
         root.Children.Add(header);
         root.Children.Add(new Border{Child=drawing,BorderBrush=Brushes.LightSlateGray,BorderThickness=new(1),Margin=new(4,8,4,2)});
-        foreach(var contact in RoadReferences.Contacts(road,d,roads??[]))root.Children.Add(LongitudinalPlot(contact));
+        foreach(var contact in RoadReferences.Contacts(road,d,roads??[]))root.Children.Add(LongitudinalPlot(contact,surface));
         foreach(var trace in references) root.Children.Add(new TextBlock{Text=$"━━  {trace.Name}   ·   longitudinal profile   ·   {Metric.Station(trace.Station)}   ·   CL {trace.AxisElevation:F3} m",Foreground=Brushes.Teal,Margin=new(8,2,8,2)});
         root.Children.Add(new TextBlock{Text="Offsets and elevations in metres   ·   Looking in the direction of increasing station   ·   Vertical scale exaggerated",Margin=new(6)});
-        foreach(bool left in new[]{true,false})AddSide(root,left);
-        root.Children.Add(notice);
+        foreach(bool left in new[]{true,false})AddSide(editPanel,left);
+        editPanel.Children.Add(notice);
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        root.Children.Add(footer);
+        editPanel.Children.Add(footer);
         footer.Children.Add(new Button{Content="Cancel",IsCancel=true,Padding=new(18,7,18,7),Margin=new(6)});
         footer.Children.Add(save);
         var apply=new Button{Content="Apply road to Revit",Padding=new(20,7,20,7),Margin=new(6)};
@@ -47,16 +51,18 @@ public sealed class StationEditor:Window
         save.Click+=(_,_)=>{Refresh();if(save.IsEnabled)DialogResult=true;};
         drawing.SizeChanged+=(_,_)=>Refresh();Refresh();
     }
-    static FrameworkElement LongitudinalPlot(RoadContact contact)
+    static FrameworkElement LongitudinalPlot(RoadContact contact,TerrainSurface? surface)
     {
         var road=contact.Road;
+        var terrain=surface==null?road.Ground:ProfileGround.Along(surface,road);
         var chart=new Canvas{Height=95,Background=Brushes.White,ClipToBounds=true};
         chart.SizeChanged+=(_,_)=>{
             chart.Children.Clear();
             if(chart.ActualWidth<120)return;
             var stations=Core.Corridor.CorridorBuilder.Stations(road).Append(contact.Station).Distinct().Order().ToList();
             var levels=stations.Select(road.Profile.ElevationAt).ToList();
-            double low=levels.Min(),high=levels.Max();
+            var elevations=levels.Concat(terrain.Where(p=>p.IsAvailable).Select(p=>p.Elevation)).ToList();
+            double low=elevations.Min(),high=elevations.Max();
             double X(double d)=>62+(chart.ActualWidth-145)*d/road.Length;
             double Y(double z)=>66-(z-low)*34/Math.Max(.01,high-low);
             void Text(string text,double x,double y){
@@ -68,6 +74,10 @@ public sealed class StationEditor:Window
             Text(Metric.Station(road.StartingStation),X(0),72);Text(Metric.Station(road.StartingStation+road.Length),X(road.Length)-10,72);
             var line=new System.Windows.Shapes.Polyline{Stroke=Brushes.Teal,StrokeThickness=2};
             for(int i=0;i<stations.Count;i++)line.Points.Add(new(X(stations[i]),Y(levels[i])));
+            for(int i=1;i<terrain.Count;i++){
+                var a=terrain[i-1];var b=terrain[i];if(a.IsAvailable&&b.IsAvailable)
+                    chart.Children.Add(new System.Windows.Shapes.Line{X1=X(a.Station),X2=X(b.Station),Y1=Y(a.Elevation),Y2=Y(b.Elevation),Stroke=Brushes.ForestGreen,StrokeThickness=1.5});
+            }
             chart.Children.Add(line);double marker=X(contact.Station);
             chart.Children.Add(new System.Windows.Shapes.Line{X1=marker,X2=marker,Y1=23,Y2=69,Stroke=Brushes.DarkOrange,StrokeThickness=1.5});
         };
@@ -77,13 +87,13 @@ public sealed class StationEditor:Window
     {
         string name=left?"Left":"Right";
         var side=left?draft.Section.Left:draft.Section.Right;
-        var lane=side.FirstOrDefault(c=>c.Type==ComponentType.TrafficLane);
+        var lane=side.FirstOrDefault(c=>c.Type==Site.SlopeSurface(side));
         if(lane==null)return;
         var existing=draft.Controls.FirstOrDefault(p=>!p.Driveway&&p.Left==left&&Math.Abs(p.Station-station)<1e-6);
         var (a,b)=Site.Heights(draft,left,lane,station);
         var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(5)};
         root.Children.Add(row);
-        var enabled=new CheckBox{Content=name+" override",IsChecked=existing!=null,Width=118,VerticalAlignment=VerticalAlignment.Center};
+        var enabled=new CheckBox{Content=name+" "+lane.Type,IsChecked=existing!=null,Width=118,VerticalAlignment=VerticalAlignment.Center};
         row.Children.Add(enabled);
         TextBox Field(string title,double value)
         {
@@ -122,7 +132,7 @@ public sealed class StationEditor:Window
         double w=drawing.ActualWidth;
         if(w<100)return;
         double left=draft.Section.Left.Sum(c=>c.Width),right=draft.Section.Right.Sum(c=>c.Width);
-        var offsets=references.SelectMany(r=>r.Points).Select(p=>p.X).ToList();
+        var offsets=references.SelectMany(r=>r.Points).Select(p=>p.X).Concat(ground.Select(p=>p.Station)).ToList();
         double minOffset=offsets.Append(-left).Min(),maxOffset=offsets.Append(right).Max();
         double sx=(w-140)/(maxOffset-minOffset),origin=74-minOffset*sx,z=draft.Profile.ElevationAt(station);
         var pieces=new List<(SectionComponent C,double X,double Y,double A,double B)>();
@@ -137,7 +147,7 @@ public sealed class StationEditor:Window
             }
         }
         double hi=pieces.Max(p=>Math.Max(p.A,p.B)),lo=pieces.Min(p=>Math.Min(p.A,p.B)-p.C.Thickness);
-        var levels=references.SelectMany(r=>r.Points).Select(p=>p.Y-z).ToList();
+        var levels=references.SelectMany(r=>r.Points).Select(p=>p.Y-z).Concat(ground.Where(p=>p.IsAvailable).Select(p=>p.Elevation-z)).ToList();
         hi=levels.Append(hi).Max(); lo=levels.Append(lo).Min();
         double sy=122/Math.Max(.01,hi-lo);
         void Line(double x1,double y1,double x2,double y2,Brush color,double weight) =>
@@ -171,6 +181,11 @@ public sealed class StationEditor:Window
                 var a=trace.Points[i-1]; var b=trace.Points[i];
                 Line(origin+a.X*sx,70+(hi+z-a.Y)*sy,origin+b.X*sx,70+(hi+z-b.Y)*sy,Brushes.Teal,2.5);
             }
+        for(int i=1;i<ground.Count;i++){
+            var a=ground[i-1];var b=ground[i];if(a.IsAvailable&&b.IsAvailable)
+                Line(origin+a.Station*sx,70+(hi+z-a.Elevation)*sy,origin+b.Station*sx,70+(hi+z-b.Elevation)*sy,Brushes.ForestGreen,2);
+        }
+        if(ground.Count>0)Label(ground.Any(p=>p.IsAvailable)?"Terrain (green)":"No terrain at section",100,8);
         Label($"CL  {z:F3} m",origin,8);
         Label($"LEFT   {left:F2} m",90,222);Label($"RIGHT   {right:F2} m",w-90,222);
     }

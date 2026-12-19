@@ -2,9 +2,9 @@
 
 ## Sidewalk contact
 
-For a straight sidewalk approaching a side with a curb but no sidewalk, the sidewalk keeps its full width and ends at the curb-return tangent. On a curved approach, or where the receiving curb is missing, a terminal sidewalk in a curb/sidewalk section follows its original outside offset until it meets the return. More complex ordered bands use their normal transitions.
+Where the two approaches have different sequences of components, the curb and sidewalk follow their own alignment to the crossing edge. Each component ends with its own full width and thickness. Matching components on compatible sections continue around the return; different widths ease between the two design values with a level transition rate at both ends.
 
-For the clipped corner, the inner edge follows the generated curb's outside top edge. The outside edge continues the source sidewalk's offset along the source line/arc alignment. The intersection is solved on the actual sampled curb segment, so its terminal point is shared in space with the curb. The resulting patch is closed, with the configured material/thickness. Both-sided sidewalk returns keep their existing width/slope interpolation. Full-width carriageway slabs across the axis remain active.
+The same junction plan supplies the preview and the Revit elements. Apply the network to regenerate existing geometry.
 
 ## User spot elevations and coordinates
 
@@ -20,7 +20,7 @@ The entire replacement and annotation restoration stay inside the rollback group
 2. Use native output for a road with sidewalks. In a section view, add Spot Elevations by selecting the sidewalk slab edges on both sides.
 3. Regenerate the road and create/update a connected junction. Verify that both spots remain in their section and retain their type, leaders and formatting.
 4. Change the design elevation and regenerate. Check the displayed elevations against the resulting slab. Repeat regeneration to check persistence of the reattached references.
-5. For a branch without sidewalks, inspect the preview and model: check the full-width cap at a straight, curbed crossing and the original outside offset on a curved approach.
+5. For a branch without sidewalks, inspect the preview and model: check the full-width end against the receiving edge and the original outside offset on a curved approach.
 6. Save, close and reopen the RVT; regenerate once more. For the synthetic annotation fixture, moving a road away from a measured spot is expected to roll back safely.
 
 ## Tests and artifacts

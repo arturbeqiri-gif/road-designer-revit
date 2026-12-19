@@ -47,7 +47,8 @@ public static class RoadGenerator
             var slopeChecks=new List<(ElementId Id,ComponentMesh Mesh)>();
             foreach(var p in work.Controls.Where(p=>!p.Driveway))
             {
-                var lanes=(p.Left?work.Section.Left:work.Section.Right).Where(c=>c.Type==ComponentType.TrafficLane);
+                var side=p.Left?work.Section.Left:work.Section.Right;
+                var lanes=side.Where(c=>c.Type==Site.SlopeSurface(side));
                 if(lanes.Any(c=>work.PreservedComponentIds.Contains(c.Id)||preserved.Any(old=>old.SourceComponentIds.Contains(c.Id))))
                     throw new InvalidOperationException($"Station {p.Station:F2} m has protected pavement. Review manual edits in Alignment & output before changing this slope.");
             }
@@ -71,7 +72,7 @@ public static class RoadGenerator
                 var solids=element.get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>0).ToArray();
                 double volume=solids.Sum(s=>s.Volume)*Math.Pow(0.3048,3);
                 if(volume<=0)throw new InvalidOperationException("No valid solid volume for "+mesh.Component);
-                if(mesh.Type==ComponentType.TrafficLane&&work.Controls.Any(p=>!p.Driveway))
+                if(work.Controls.Any(p=>!p.Driveway && mesh.Type==Site.SlopeSurface(p.Left?work.Section.Left:work.Section.Right)))
                     slopeChecks.Add((element.Id,mesh));
                 var entity=new Entity(ComponentOwnership.Schema);
                 entity.Set("Json",RoadJson.Write(new{RoadId=work.Id,RoadName=work.Name,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds,Component=mesh.Component,Material=mesh.Material,StationStart=work.StartingStation+mesh.Start,StationEnd=work.StartingStation+mesh.End,Length=mesh.End-mesh.Start,Area=mesh.SurfaceArea,Volume=volume,Units="m,m²,m³",VolumeBasis="Revit closed solid"}));element.SetEntity(entity);
@@ -107,7 +108,7 @@ public static class RoadGenerator
             if(road.JunctionCuts.Any(c=>(d>c.Start||c.Start==0)&&(d<c.End||c.End==road.Length)))continue;
             foreach(var c in control.Left?road.Section.Left:road.Section.Right)
             {
-                if(c.Type==ComponentType.TrafficLane)
+                if(c.Type==Site.SlopeSurface(control.Left?road.Section.Left:road.Section.Right))
                 {
                     var faces=generated.Where(g=>g.Mesh.Start<=d+1e-6&&g.Mesh.End>=d-1e-6&&
                         (g.Mesh.ComponentId==c.Id||g.Mesh.SourceComponentIds.Contains(c.Id)))

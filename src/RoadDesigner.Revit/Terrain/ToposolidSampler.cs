@@ -39,18 +39,32 @@ public static class ToposolidSampler
     public static List<TerrainTriangle> Capture(Document doc,RoadDefinition road)
     {
         if(Resolve(doc,road) is not { } topo)return [];
-        var triangles=new List<TerrainTriangle>();
+        return CaptureFaces(topo,road.Origin).ToList();
+    }
+
+    public static TerrainSurface DisplaySurface(Document doc)
+    {
+        IEnumerable<TerrainTriangle> Read(Document model,Transform transform)=>
+            new FilteredElementCollector(model).OfClass(typeof(Toposolid)).Cast<Toposolid>()
+                .SelectMany(topo=>CaptureFaces(topo,default,transform));
+        var faces=Read(doc,Transform.Identity).ToList();
+        foreach(var link in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
+            if(link.GetLinkDocument() is {} model)faces.AddRange(Read(model,link.GetTotalTransform()));
+        return new TerrainSurface(faces);
+    }
+    static IEnumerable<TerrainTriangle> CaptureFaces(Toposolid topo,V3 origin,Transform? transform=null)
+    {
         foreach(var reference in HostObjectUtils.GetTopFaces(topo))
         {
             if(topo.GetGeometryObjectFromReference(reference) is not Face face)continue;
             var mesh=face.Triangulate(1);
             for(int i=0;i<mesh.NumTriangles;i++)
             {
-                var t=mesh.get_Triangle(i);V3 P(int j){var p=t.get_Vertex(j);return new(Metric.ToMetres(p.X)-road.Origin.X,Metric.ToMetres(p.Y)-road.Origin.Y,Metric.ToMetres(p.Z));}
-                triangles.Add(new(P(0),P(1),P(2)));
+                var t=mesh.get_Triangle(i);V3 P(int j){var p=t.get_Vertex(j);if(transform!=null)p=transform.OfPoint(p);return new(Metric.ToMetres(p.X)-origin.X,Metric.ToMetres(p.Y)-origin.Y,Metric.ToMetres(p.Z));}
+                yield return new(P(0),P(1),P(2));
             }
         }
 
-        return triangles;
+
     }
 }

@@ -6,7 +6,7 @@ using RoadDesigner.Core.Geometry;
 using RoadDesigner.Core.Models;
 namespace RoadDesigner.Core.Junctions;
 
-public static class JunctionBuilder
+public static partial class JunctionBuilder
 {
     sealed class Side
     {
@@ -85,11 +85,23 @@ public static class JunctionBuilder
             throw new ArgumentException("Road elevations differ beyond the intersection tolerance. Adjust their profiles; grade-separated crossings are not joined automatically.");
         var arms=new List<Arm>();Add(a,hit.StationA);Add(b,hit.StationB);arms=arms.OrderBy(arm=>Math.Atan2(arm.CenterDirection.Y,arm.CenterDirection.X)).ToList();
         var fittings=new Fillet?[arms.Count];
+        var radii=Enumerable.Repeat(j.CurbRadius,arms.Count).ToArray();
+        var butt=new ButtJoint?[arms.Count];
         for(int i=0;i<arms.Count;i++)
         {
             var arm=arms[i];var next=arms[(i+1)%arms.Count];
             if(arm.Road.Id==next.Road.Id&&arm.Sign!=next.Sign)continue;
-            var fit=FitReturn(arm,next,j.CurbRadius);fittings[i]=fit;
+            if(!SameLayout(arm.Left,next.Right)){
+                var joint=new ButtJoint(arm,next);butt[i]=joint;
+                Adjust(arm,joint.First.Max(e=>e.Distance));Adjust(next,joint.Second.Max(e=>e.Distance));
+                continue;
+            }
+            double outside=Math.Max(arm.Left.OutsideWidth,next.Right.OutsideWidth);
+            if(j.AutoFitApproaches && radii[i]<=outside+.1){
+                radii[i]=outside+.25;
+                j.DesignNotes.Add($"Corner {i+1}: radius increased to {radii[i]:F2} m to clear the wider section.");
+            }
+            var fit=FitReturn(arm,next,radii[i]);fittings[i]=fit;
             Adjust(arm,fit.A);Adjust(next,fit.B);
         }
         if(arms.Any(arm=>Math.Abs(arm.CutDistance-j.Setback)>0.01))j.DesignNotes.Add($"Approaches fitted automatically: {string.Join(", ",arms.Select(arm=>$"{arm.Road.Name} {(arm.Sign>0?"+":"−")} {arm.CutDistance:F2} m"))}.");
@@ -101,7 +113,12 @@ public static class JunctionBuilder
         for(int i=0;i<arms.Count;i++)
         {
             var arm=arms[i];var next=arms[(i+1)%arms.Count];foreach(var p in arm.CutLine())Append(p);
-            var path=Return(arm,next,j.CurbRadius,fittings[i]);
+            if(butt[i] is {} joint){
+                joint.Build(j.Center,j.Id,i,Append,returns);
+                j.DesignNotes.Add($"Corner {i+1}: differing sections meet at a butt joint.");
+                continue;
+            }
+            var path=Return(arm,next,radii[i],fittings[i]);
             foreach(var p in path.Skip(1))Append(new(p.Point.X,p.Point.Y,p.Z));
             BuildBands(arm,next,path,i);
         }
@@ -158,7 +175,7 @@ public static class JunctionBuilder
         void BuildBands(Arm arm,Arm nextArm,List<EdgePoint> path,int index)
         {
             var left=arm.Left;var right=nextArm.Right;
-            if(j.CurbRadius<=Math.Max(left.OutsideWidth,right.OutsideWidth)+0.1)throw new ArgumentException("Curb radius must exceed the combined curb and sidewalk width by at least 0.1 m.");
+            if(fittings[index]!=null && radii[index]<=Math.Max(left.OutsideWidth,right.OutsideWidth)+0.1)throw new ArgumentException("Curb radius must exceed the combined curb and sidewalk width by at least 0.1 m.");
             if((left.Curb==null)!=(right.Curb==null))j.DesignNotes.Add($"Return {index+1}: curb widths and elevations taper where the adjoining road has no curb.");
             double Mix(double x,double y,double t)=>x+(y-x)*t;
             // Align the ordered outer bands. Missing components taper to zero width.
@@ -183,22 +200,13 @@ public static class JunctionBuilder
                 int ordinal=counts.GetValueOrDefault(kind);counts[kind]=ordinal+1;
                 string key=ordinal==0&&kind is ComponentType.Curb or ComponentType.Sidewalk
                     ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
-                bool terminalWalk=kind==ComponentType.Sidewalk && (first==null || last==null)
-                    && l.Concat(r).All(c=>c.Type is ComponentType.Curb or ComponentType.Sidewalk)
-                    && li==l.Count && ri==r.Count && fittings[index]!=null;
-                var walkArm=first!=null?arm:nextArm;
-                var receivingSide=first!=null?right:left;
-                bool straightCap=terminalWalk && receivingSide.Curb!=null &&
-                    (walkArm.Direction-walkArm.CenterDirection).Length<1e-8;
-                bool cornerWalk=terminalWalk && !straightCap;
-                if(straightCap)j.DesignNotes.Add($"Return {index+1}: full-width sidewalk ends at the curb tangent; no corner pocket.");
-                if(cornerWalk)j.DesignNotes.Add($"Return {index+1}: the corner pocket follows the original outside alignment offset to the curb.");
                 var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
                 var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
-                for(int k=0;!cornerWalk&&k<path.Count;k++)
+                for(int k=0;k<path.Count;k++)
                 {
-                    var p=path[k];double t=p.Blend,offset=Mix(lw,rw,t),z=p.Z+Mix(lh,rh,t);
-                    if(straightCap && (first!=null?t!=0:t!=1))continue;
+                    var p=path[k];double t=p.Blend;
+                    // Ease width, depth and height changes into each tangent.
+                    t=t*t*(3-2*t);double offset=Mix(lw,rw,t),z=p.Z+Mix(lh,rh,t);
 
                     z+=Mix(first?.ElevationOffset??0,last?.ElevationOffset??0,t);
                     double width=Mix(first?.Width??0,last?.Width??0,t);
@@ -206,47 +214,27 @@ public static class JunctionBuilder
                     var nearXY=p.Point+p.Normal*offset-j.Center;var farXY=p.Point+p.Normal*(offset+width)-j.Center;
                     samples.Add((new(nearXY.X,nearXY.Y,z),new(farXY.X,farXY.Y,far),width,Mix(firstThickness,lastThickness,t)));
                 }
-                if(cornerWalk)
-                {
-                    bool fromFirst=first!=null;var owner=fromFirst?arm:nextArm;var side=fromFirst?left:right;double outside=side.Width+(side.Curb?.Width??0)+source.Width;
-                    var ordered=fromFirst?path:path.AsEnumerable().Reverse().ToList();
-                    (V3 Far,double Width) Outside(V3 near)
-                    {
-                        var projected=JunctionFinder.Project(owner.Road,near.XY+j.Center);var at=owner.Road.Alignment.At(projected.Station);var normal=(at.Tangent*owner.Sign).Left*(fromFirst?1:-1);var center=at.Point+owner.Road.Origin.XY-j.Center;
-                        double width=outside-(near.XY-center).Dot(normal);var xy=center+normal*outside;
-                        return(new(xy.X,xy.Y,near.Z+width*source.SlopePercent/100),width);
-                    }
-                    V3? previous=null;bool intersected=false;
-                    foreach(var p in ordered)
-                    {
-                        double t=p.Blend,offset=Mix(left.Curb?.Width??0,right.Curb?.Width??0,t);var xy=p.Point+p.Normal*offset-j.Center;
-                        double z=p.Z+Mix((left.Curb?.ElevationOffset??0)+(left.Curb?.Width??0)*(left.Curb?.SlopePercent??0)/100,(right.Curb?.ElevationOffset??0)+(right.Curb?.Width??0)*(right.Curb?.SlopePercent??0)/100,t)+source.ElevationOffset;
-                        var near=new V3(xy.X,xy.Y,z);var outer=Outside(near);
-                        if(outer.Width<=1e-8&&previous is { } before)
-                        {
-                            double lo=0,hi=1;for(int iteration=0;iteration<45;iteration++){double mid=(lo+hi)/2;var point=before+(near-before)*mid;if(Outside(point).Width>0)lo=mid;else hi=mid;}
-                            var hit=before+(near-before)*((lo+hi)/2);samples.Add((hit,hit,0,source.Thickness));intersected=true;break;
-                        }
-                        if(outer.Width>0)samples.Add((near,outer.Far,outer.Width,source.Thickness));previous=near;
-                    }
-                    if(!intersected)throw new ArgumentException("The sidewalk outside edge does not meet the crossing curb within the approach. Increase the approach distance or adjust the return radius.");
-                }
-                // Retain the single tip adjacent to a positive-width strip, omitting zero-area lead-ins.
-                var active=samples.Where((s,k)=>s.Width>1e-7||(k>0&&samples[k-1].Width>1e-7)||(k+1<samples.Count&&samples[k+1].Width>1e-7)).ToList();
-                var top=new List<V3>();var depths=new List<double>();var pairs=new List<(int Near,int Far)>();
-                int Vertex(V3 p,double depth){int found=top.FindIndex(v=>(v-p).Length<1e-8);if(found>=0)return found;top.Add(p);depths.Add(depth);return top.Count-1;}
-                foreach(var s in active)pairs.Add((Vertex(s.Near,s.Depth),Vertex(s.Far,s.Depth)));
-                mesh.PatchTopVertexCount=top.Count;mesh.Vertices.AddRange(top);mesh.Vertices.AddRange(top.Select((p,k)=>p-new V3(0,0,depths[k])));
-                var boundary=pairs.Select(p=>p.Near).Concat(pairs.AsEnumerable().Reverse().Select(p=>p.Far));
-                foreach(int v in boundary)if(mesh.PatchBoundary.Count==0||mesh.PatchBoundary[^1]!=v)mesh.PatchBoundary.Add(v);
-                if(mesh.PatchBoundary[0]==mesh.PatchBoundary[^1])mesh.PatchBoundary.RemoveAt(mesh.PatchBoundary.Count-1);
-                int count=top.Count;
-                void Face(int x,int y,int z){if(x==y||y==z||z==x)return;double area=(top[y]-top[x]).Cross(top[z]-top[x]).Length/2;if(area<1e-12)return;mesh.Faces.Add((x,y,z));mesh.Faces.Add((count+x,count+z,count+y));mesh.SurfaceArea+=area;}
-                for(int k=1;k<pairs.Count;k++){var prev=pairs[k-1];var next=pairs[k];Face(prev.Near,next.Far,prev.Far);Face(prev.Near,next.Near,next.Far);mesh.End+=((active[k].Near+active[k].Far)-(active[k-1].Near+active[k-1].Far)).Length/2;}
-                for(int k=0;k<mesh.PatchBoundary.Count;k++){int x=mesh.PatchBoundary[k],y=mesh.PatchBoundary[(k+1)%mesh.PatchBoundary.Count];mesh.Faces.Add((x,count+x,count+y));mesh.Faces.Add((x,count+y,y));}
-                Orient(mesh);returns.Add(mesh);
+                CloseStrip(mesh,samples);returns.Add(mesh);
             }
         }
+    }
+    static void CloseStrip(ComponentMesh mesh,List<(V3 Near,V3 Far,double Width,double Depth)> samples)
+    {
+        // Retain the single tip adjacent to a positive-width strip, omitting zero-area lead-ins.
+        var active=samples.Where((s,k)=>s.Width>1e-7||(k>0&&samples[k-1].Width>1e-7)||(k+1<samples.Count&&samples[k+1].Width>1e-7)).ToList();
+        var top=new List<V3>();var depths=new List<double>();var pairs=new List<(int Near,int Far)>();
+        int Vertex(V3 p,double depth){int found=top.FindIndex(v=>(v-p).Length<1e-8);if(found>=0)return found;top.Add(p);depths.Add(depth);return top.Count-1;}
+        foreach(var s in active)pairs.Add((Vertex(s.Near,s.Depth),Vertex(s.Far,s.Depth)));
+        mesh.PatchTopVertexCount=top.Count;mesh.Vertices.AddRange(top);mesh.Vertices.AddRange(top.Select((p,k)=>p-new V3(0,0,depths[k])));
+        var boundary=pairs.Select(p=>p.Near).Concat(pairs.AsEnumerable().Reverse().Select(p=>p.Far));
+        foreach(int v in boundary)if(mesh.PatchBoundary.Count==0||mesh.PatchBoundary[^1]!=v)mesh.PatchBoundary.Add(v);
+        if(mesh.PatchBoundary[0]==mesh.PatchBoundary[^1])mesh.PatchBoundary.RemoveAt(mesh.PatchBoundary.Count-1);
+        int count=top.Count;
+        void Face(int x,int y,int z){if(x==y||y==z||z==x)return;double area=(top[y]-top[x]).Cross(top[z]-top[x]).Length/2;if(area<1e-12)return;mesh.Faces.Add((x,y,z));mesh.Faces.Add((count+x,count+z,count+y));mesh.SurfaceArea+=area;}
+        for(int k=1;k<pairs.Count;k++){var prev=pairs[k-1];var next=pairs[k];Face(prev.Near,next.Far,prev.Far);Face(prev.Near,next.Near,next.Far);mesh.End+=((active[k].Near+active[k].Far)-(active[k-1].Near+active[k-1].Far)).Length/2;}
+        for(int k=0;k<mesh.PatchBoundary.Count;k++){int x=mesh.PatchBoundary[k],y=mesh.PatchBoundary[(k+1)%mesh.PatchBoundary.Count];mesh.Faces.Add((x,count+x,count+y));mesh.Faces.Add((x,count+y,y));}
+
+        Orient(mesh);
     }
     static Side Parse(List<SectionComponent> components)
     {

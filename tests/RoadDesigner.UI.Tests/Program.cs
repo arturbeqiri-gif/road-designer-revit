@@ -112,6 +112,7 @@ static class Program
         });
         Test("Plan opens trimmed neighbor station with its own grade and edits",()=>{
             var neighbor=RoadJson.Clone(road);neighbor.Id=Guid.NewGuid();neighbor.Name="Parallel road";
+            neighbor.Section=TypicalSection.Preset("Pedestrian Road");
             neighbor.Origin=new(0,35,0);neighbor.JunctionCuts.Add(new(){JunctionId=Guid.NewGuid(),Start=42,End=58});
             var editor=new RoadEditor(road,"Preview",neighbors:[neighbor]);editor.Show();editor.UpdateLayout();
             Children<Button>(editor).Single(b=>Equals(b.Content,"Plan")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -130,6 +131,24 @@ static class Program
             if(!opened||!editor.EditedNeighbors.Contains(neighbor.Id)||editor.Model.Road.Controls.Any()||neighbor.Controls.Single().Slope!=-4)
                 throw new Exception("Section edit routed to wrong road");
             editor.Close();
+        });
+        Test("Pedestrian branch section shows terrain, the crossing profile and both slope controls",()=>{
+            var branch=RoadJson.Clone(road);branch.Id=Guid.NewGuid();branch.Name="Pedestrian branch";
+            branch.Section=TypicalSection.Preset("Pedestrian Road");
+            branch.Alignment.Segments=[new(){Start=new(50,-100),End=new(50,0)}];
+            var ground=new RoadDesigner.Core.Geometry.TerrainSurface([
+                new(new(-100,-150,9),new(150,-150,10),new(150,100,12)),
+                new(new(-100,-150,9),new(150,100,12),new(-100,100,11))]);
+            var dialog=new StationEditor(branch,100,[road],ground);dialog.Show();dialog.UpdateLayout();
+            var slopes=Children<CheckBox>(dialog).Where(c=>c.Content?.ToString()?.EndsWith("Sidewalk")==true).ToList();
+            if(slopes.Count!=2||slopes.Any(c=>!c.IsVisible))throw new Exception("Missing branch controls");
+            var charts=Children<Canvas>(dialog).ToList();
+            if(charts.Count!=2||charts.Any(chart=>!Children<System.Windows.Shapes.Line>(chart).Any(l=>l.Stroke==Brushes.ForestGreen)))
+                throw new Exception("Missing terrain in cross section or reference profile");
+            var bitmap=new RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(dialog);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using(var output=File.Create("artifacts/pedestrian-branch-terrain.png"))encoder.Save(output);
+            dialog.Close();
         });
         Test("Section directly requests road generation",()=>{
             var w=new RoadEditor(road,"Preview");
