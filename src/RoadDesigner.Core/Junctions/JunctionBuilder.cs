@@ -185,8 +185,7 @@ public static class JunctionBuilder
                 int ordinal=counts.GetValueOrDefault(kind);counts[kind]=ordinal+1;
                 string key=ordinal==0&&kind is ComponentType.Curb or ComponentType.Sidewalk
                     ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
-                bool cornerWalk=kind==ComponentType.Sidewalk&&(first==null||last==null)&&
-                    l.Concat(r).All(c=>c.Type is ComponentType.Curb or ComponentType.Sidewalk)&&li==l.Count&&ri==r.Count;
+                bool cornerWalk=false;
                 var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
                 var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
                 for(int k=0;!cornerWalk&&k<path.Count;k++)

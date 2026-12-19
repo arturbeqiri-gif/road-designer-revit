@@ -226,16 +226,10 @@ Test("Unified slab plan has no centerline wall or edge",()=>
 {
     var mesh=CorridorBuilder.Build(Road())[0];if(mesh.Faces.Any(f=>new[]{mesh.Vertices[f.A],mesh.Vertices[f.B],mesh.Vertices[f.C]}.All(p=>Math.Abs(p.Y)<1e-8)))throw new Exception("Internal vertical center wall retained");if(PlanOutline.FromMesh(mesh).Any(e=>Math.Abs(e.Start.Y)<1e-8&&Math.Abs(e.End.Y)<1e-8))throw new Exception("Axis edge remains in plan");
 });
-Test("Missing branch sidewalk fills the pocket up to the actual curved curb",()=>
+Test("Missing branch sidewalk terminates at the crossing road",()=>
 {
     var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Section.Left.RemoveAll(c=>c.Type==ComponentType.Sidewalk);b.Section.Right.RemoveAll(c=>c.Type==ComponentType.Sidewalk);var j=Connect(a,b);j.CurbRadius=3;j.Setback=5;var network=JunctionNetwork.Build([a,b],[j],[a.Id]);var plan=network.Junctions.Single();CheckSeams(network);
-    var corners=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk&&m.PatchTopVertexCount%2==1).ToList();if(corners.Count!=2)throw new Exception("Expected two curb-clipped sidewalk pockets");
-    foreach(var mesh in corners)
-    {
-        CheckSolid(mesh);int n=mesh.PatchTopVertexCount;Near((mesh.Vertices[1].XY-mesh.Vertices[0].XY).Length,1.5);for(int i=1;i<n;i+=2)Near(mesh.Vertices[i].Y,5.15);
-        var tip=mesh.Vertices[n-1];Near(tip.Y,5.15);Near(Math.Abs(tip.X),6.5-Math.Sqrt(2.85*2.85-1.35*1.35),0.02);
-        double gap=plan.Meshes.Where(m=>m.Type==ComponentType.Curb).Min(c=>Enumerable.Range(1,c.PatchTopVertexCount/2-1).Min(i=>{var x=c.Vertices[(i-1)*2+1].XY;var y=c.Vertices[i*2+1].XY;double t=Math.Clamp((tip.XY-x).Dot(y-x)/(y-x).Dot(y-x),0,1);return(tip.XY-(x+(y-x)*t)).Length;}));Near(gap,0,1e-7);
-    }
+    if(plan.Meshes.Any(m=>m.Type==ComponentType.Sidewalk&&m.PatchTopVertexCount%2==1))throw new Exception("Curved corner pocket should not be generated");
     if(!plan.Definition.DesignNotes.Any(n=>n.Contains("corner pocket")))throw new Exception("Contact behavior not reported");
 });
 Test("Geometry diagnostics format without recursive computed properties",()=>{if(new V2(1,2).ToString().Length>100||new V3(1,2,3).ToString().Length>100)throw new Exception("Invalid diagnostic text");});
