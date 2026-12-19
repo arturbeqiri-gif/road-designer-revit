@@ -60,12 +60,6 @@ public sealed class RoadEditor:Window
             catch(ArgumentException){}
         }
         preview.Plan.Patches=patches;
-        preview.Plan.JunctionPicked+=id=>{
-            var j=preview.Plan.Junctions.Single(item=>item.Id==id);
-            if(MessageBox.Show(this,$"Save pending road edits, remove {j.Name} and regenerate the connected roads?",j.Name,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-            if(!CommitEdits())return;
-            Model.Road.Validate();DeleteIntersection=id;DialogResult=true;
-        };
         plot.Edited+=()=>Safe(()=>{if(rows.Count!=Model.Road.Profile.Points.Count){if(!CommitEdits())return;BindProfile();}QueueVisuals();});
         if(!libraryOnly)
         {
@@ -105,6 +99,21 @@ public sealed class RoadEditor:Window
         if(!libraryOnly)
         {
             var work=new DockPanel();
+            var selection=new WrapPanel{Visibility=Visibility.Collapsed};
+            DockPanel.SetDock(selection,Dock.Top);work.Children.Add(selection);
+            var selectedName=new TextBlock{Margin=new(8),VerticalAlignment=VerticalAlignment.Center};
+            selection.Children.Add(selectedName);
+            JunctionDefinition? selectedJunction=null;
+            preview.Plan.JunctionPicked+=id=>{
+                selectedJunction=preview.Plan.Junctions.Single(j=>j.Id==id);
+                selectedName.Text=selectedJunction.Name+"   ·   Removal saves pending edits and restores both roads.";
+                selection.Visibility=Visibility.Visible;
+            };
+            Button(selection,"Remove intersection",()=>{
+                if(selectedJunction==null||!CommitEdits())return;
+                Model.Road.Validate();DeleteIntersection=selectedJunction.Id;DialogResult=true;
+            });
+            Button(selection,"Keep intersection",()=>{selectedJunction=null;selection.Visibility=Visibility.Collapsed;});
             var bar=new WrapPanel();
             DockPanel.SetDock(bar,Dock.Top);work.Children.Add(bar);
             bar.Children.Add(new TextBlock{Text="Spacing m",VerticalAlignment=VerticalAlignment.Center});

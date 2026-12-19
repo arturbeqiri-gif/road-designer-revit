@@ -2,9 +2,9 @@
 
 ## Sidewalk contact
 
-At a junction where the adjoining side has no sidewalk, the sidewalk now fills the corner pocket between the curved curb and its original outside alignment offset. It ends where those boundaries actually intersect. This supersedes the earlier straight cap at the corner tangent and the earlier arbitrary width taper.
+For a straight sidewalk approaching a side with a curb but no sidewalk, the sidewalk keeps its full width and ends at the curb-return tangent. On a curved approach, or where the receiving curb is missing, a terminal sidewalk in a curb/sidewalk section follows its original outside offset until it meets the return. More complex ordered bands use their normal transitions.
 
-The inner edge follows the generated curb's outside top edge. The outside edge continues the source sidewalk's offset along the source line/arc alignment. The intersection is solved on the actual sampled curb segment, so its terminal point is shared in space with the curb. The resulting patch is closed, with the configured material/thickness. Both-sided sidewalk returns keep their existing width/slope interpolation. Full-width carriageway slabs across the axis remain active.
+For the clipped corner, the inner edge follows the generated curb's outside top edge. The outside edge continues the source sidewalk's offset along the source line/arc alignment. The intersection is solved on the actual sampled curb segment, so its terminal point is shared in space with the curb. The resulting patch is closed, with the configured material/thickness. Both-sided sidewalk returns keep their existing width/slope interpolation. Full-width carriageway slabs across the axis remain active.
 
 ## User spot elevations and coordinates
 
@@ -20,7 +20,7 @@ The entire replacement and annotation restoration stay inside the rollback group
 2. Use native output for a road with sidewalks. In a section view, add Spot Elevations by selecting the sidewalk slab edges on both sides.
 3. Regenerate the road and create/update a connected junction. Verify that both spots remain in their section and retain their type, leaders and formatting.
 4. Change the design elevation and regenerate. Check the displayed elevations against the resulting slab. Repeat regeneration to check persistence of the reattached references.
-5. For a branch without sidewalks, inspect the preview and model: the corner pocket reaches the curved curb; there is no straight gap at the tangent.
+5. For a branch without sidewalks, inspect the preview and model: check the full-width cap at a straight, curbed crossing and the original outside offset on a curved approach.
 6. Save, close and reopen the RVT; regenerate once more. For the synthetic annotation fixture, moving a road away from a measured spot is expected to roll back safely.
 
 ## Tests and artifacts

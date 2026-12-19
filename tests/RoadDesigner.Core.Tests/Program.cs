@@ -229,7 +229,17 @@ Test("Unified slab plan has no centerline wall or edge",()=>
 Test("Missing branch sidewalk terminates at the crossing road",()=>
 {
     var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Section.Left.RemoveAll(c=>c.Type==ComponentType.Sidewalk);b.Section.Right.RemoveAll(c=>c.Type==ComponentType.Sidewalk);var j=Connect(a,b);j.CurbRadius=3;j.Setback=5;var network=JunctionNetwork.Build([a,b],[j],[a.Id]);var plan=network.Junctions.Single();CheckSeams(network);
-    if(plan.Meshes.Any(m=>m.Type==ComponentType.Sidewalk&&m.PatchTopVertexCount%2==1))throw new Exception("Curved corner pocket should not be generated");
+    var caps=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk && m.Vertices.All(p=>p.Y>0)).ToList();
+    if(caps.Count!=2)throw new Exception("Expected one full-width cap on each side of the branch");
+    foreach(var cap in caps){
+        CheckSolid(cap);
+        if(cap.PatchTopVertexCount%2!=0)throw new Exception("Curved corner pocket should not be generated");
+        for(int i=0;i<cap.PatchTopVertexCount;i+=2){
+            var inner=cap.Vertices[i];var outer=cap.Vertices[i+1];
+            Near(inner.X,outer.X);Near(outer.Y-inner.Y,1.5);Near(outer.Y,5.15);
+        }
+        Near(cap.Vertices.Take(cap.PatchTopVertexCount).Min(p=>Math.Abs(p.X)),6.5);
+    }
     if(!plan.Definition.DesignNotes.Any(n=>n.Contains("corner pocket")))throw new Exception("Contact behavior not reported");
 });
 Test("Geometry diagnostics format without recursive computed properties",()=>{if(new V2(1,2).ToString().Length>100||new V3(1,2,3).ToString().Length>100)throw new Exception("Invalid diagnostic text");});

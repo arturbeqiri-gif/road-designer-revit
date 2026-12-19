@@ -160,7 +160,6 @@ public static class JunctionBuilder
             var left=arm.Left;var right=nextArm.Right;
             if(j.CurbRadius<=Math.Max(left.OutsideWidth,right.OutsideWidth)+0.1)throw new ArgumentException("Curb radius must exceed the combined curb and sidewalk width by at least 0.1 m.");
             if((left.Curb==null)!=(right.Curb==null))j.DesignNotes.Add($"Return {index+1}: curb widths and elevations taper where the adjoining road has no curb.");
-            if((left.Walk==null)!=(right.Walk==null))j.DesignNotes.Add($"Return {index+1}: sidewalk continues to the actual curb intersection with its original outside edge; the corner pocket is filled.");
             double Mix(double x,double y,double t)=>x+(y-x)*t;
             // Align the ordered outer bands. Missing components taper to zero width.
             var l=left.Bands;var r=right.Bands;
@@ -184,12 +183,22 @@ public static class JunctionBuilder
                 int ordinal=counts.GetValueOrDefault(kind);counts[kind]=ordinal+1;
                 string key=ordinal==0&&kind is ComponentType.Curb or ComponentType.Sidewalk
                     ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
-                bool cornerWalk=false;
+                bool terminalWalk=kind==ComponentType.Sidewalk && (first==null || last==null)
+                    && l.Concat(r).All(c=>c.Type is ComponentType.Curb or ComponentType.Sidewalk)
+                    && li==l.Count && ri==r.Count && fittings[index]!=null;
+                var walkArm=first!=null?arm:nextArm;
+                var receivingSide=first!=null?right:left;
+                bool straightCap=terminalWalk && receivingSide.Curb!=null &&
+                    (walkArm.Direction-walkArm.CenterDirection).Length<1e-8;
+                bool cornerWalk=terminalWalk && !straightCap;
+                if(straightCap)j.DesignNotes.Add($"Return {index+1}: full-width sidewalk ends at the curb tangent; no corner pocket.");
+                if(cornerWalk)j.DesignNotes.Add($"Return {index+1}: the corner pocket follows the original outside alignment offset to the curb.");
                 var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
                 var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
                 for(int k=0;!cornerWalk&&k<path.Count;k++)
                 {
                     var p=path[k];double t=p.Blend,offset=Mix(lw,rw,t),z=p.Z+Mix(lh,rh,t);
+                    if(straightCap && (first!=null?t!=0:t!=1))continue;
 
                     z+=Mix(first?.ElevationOffset??0,last?.ElevationOffset??0,t);
                     double width=Mix(first?.Width??0,last?.Width??0,t);
