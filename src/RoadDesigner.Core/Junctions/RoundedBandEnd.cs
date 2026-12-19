@@ -32,8 +32,8 @@ public static partial class JunctionBuilder
 
     // A missing outer band ends on the rounded return. Its outside rail follows
     // the original road offset, and the cap retains every sampled return vertex.
-    static void RoundedBandEnd(ComponentMesh mesh,Arm owner,bool left,SectionComponent component,
-        double innerOffset,List<V3> cut,V2 center)
+    static List<V3> RoundedBandEnd(ComponentMesh mesh,Arm owner,bool left,SectionComponent component,
+        double innerOffset,List<V3> cut,V2 center,bool curbAlongBoundary=false)
     {
         double Offset(V3 p){
             var hit=JunctionFinder.Project(owner.Road,p.XY);
@@ -66,11 +66,16 @@ public static partial class JunctionBuilder
         double start=owner.CutStation;
         double near=JunctionFinder.Project(owner.Road,boundary[0].XY).Station;
         double far=JunctionFinder.Project(owner.Road,boundary[^1].XY).Station;
+        var side=left?owner.Left:owner.Right;
+        var baseComponent=curbAlongBoundary?
+            side.Bands.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).LastOrDefault()??side.Pavement[^1]:
+            side.Pavement[^1];
         double Pavement(double station)=>owner.Road.Profile.ElevationAt(station)+
-            Site.Heights(owner.Road,owner.Sign>0?left:!left,(left?owner.Left:owner.Right).Pavement[^1],station).outer;
+            Site.Heights(owner.Road,owner.Sign>0?left:!left,baseComponent,station).outer;
         double innerRise=Site.Heights(owner.Road,owner.Sign>0?left:!left,component,start).inner-
-            Site.Heights(owner.Road,owner.Sign>0?left:!left,(left?owner.Left:owner.Right).Pavement[^1],start).outer;
+            Site.Heights(owner.Road,owner.Sign>0?left:!left,baseComponent,start).outer;
         double outerRise=innerRise+component.Width*component.SlopePercent/100;
+        double capOuterRise=curbAlongBoundary?innerRise:outerRise;
         V3 OnRail(double station,double offset,double rise,double endStation,double endZ){
             var xy=owner.Road.Alignment.Offset(station,owner.Sign*(left?1:-1)*((left?owner.Left:owner.Right).Width+offset))+owner.Road.Origin.XY;
             double total=Math.Abs(endStation-start);
@@ -92,9 +97,10 @@ public static partial class JunctionBuilder
         Rail(near,innerOffset,innerRise,boundary[0].Z+innerRise,false);
         foreach(var p in boundary.Skip(1)){
             double t=Math.Clamp((Offset(p)-innerOffset)/component.Width,0,1);
-            polygon.Add(p+new V3(0,0,innerRise+t*(outerRise-innerRise)));
+            polygon.Add(p+new V3(0,0,innerRise+t*(capOuterRise-innerRise)));
         }
-        Rail(far,innerOffset+component.Width,outerRise,boundary[^1].Z+outerRise,true);
+        var curbContact=polygon.ToList();
+        Rail(far,innerOffset+component.Width,outerRise,boundary[^1].Z+capOuterRise,true);
         if((polygon[0]-polygon[^1]).Length<1e-7)polygon.RemoveAt(polygon.Count-1);
         double area=Enumerable.Range(0,polygon.Count).Sum(i=>polygon[i].XY.Cross(polygon[(i+1)%polygon.Count].XY));
         if(area<0)polygon.Reverse();
@@ -108,5 +114,29 @@ public static partial class JunctionBuilder
         }
         for(int i=0;i<n;i++){int k=(i+1)%n;mesh.Faces.Add((i,n+i,n+k));mesh.Faces.Add((i,n+k,k));}
         Orient(mesh);
+        return curbContact;
+    }
+
+    // The sidewalk boundary is the back of the curb. Offset its consecutive
+    // segments by the fixed section width, using miters at sampled arc vertices.
+    static void CurbAlongSidewalk(ComponentMesh mesh,SectionComponent curb,Arm owner,bool left,List<V3> contact,V2 center)
+    {
+        var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
+        var origin=new V3(center.X,center.Y,0);
+        for(int i=0;i<contact.Count;i++){
+            var before=i==0?contact[1].XY-contact[0].XY:contact[i].XY-contact[i-1].XY;
+            var after=i==contact.Count-1?before:contact[i+1].XY-contact[i].XY;
+            var n1=before.Unit.Left*(left?1:-1);var n2=after.Unit.Left*(left?1:-1);
+            var bisector=n1+n2;
+            double denominator=bisector.Dot(n1);
+            if(denominator<1e-8)throw new ArgumentException("The sidewalk curb turns back on itself.");
+            var shift=bisector*(curb.Width/denominator);
+            if(i==0)shift=owner.Road.Alignment.At(owner.CutStation).Tangent.Left*
+                (-owner.Sign*(left?1:-1)*curb.Width);
+            var back=contact[i];
+            var front=back+new V3(shift.X,shift.Y,-curb.Width*curb.SlopePercent/100);
+            samples.Add((front-origin,back-origin,curb.Width,curb.Thickness));
+        }
+        CloseStrip(mesh,samples);
     }
 }

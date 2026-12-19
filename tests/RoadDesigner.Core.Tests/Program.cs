@@ -240,6 +240,36 @@ Test("Missing branch sidewalk terminates at the crossing road",()=>
     }
     if(!plan.Definition.DesignNotes.Any(n=>n.Contains("rounded return")))throw new Exception("Contact behavior not reported");
 });
+Test("Curb follows the sidewalk cap with fixed width, rise and thickness",()=>{
+    var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,70));
+    foreach(var side in new[]{a.Section.Left,a.Section.Right})Site.Insert(side,true);
+    b.Section=TypicalSection.Preset("Pedestrian Road");
+    var j=Connect(a,b);j.CurbRadius=3;j.Setback=5;
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);CheckSeams(network);
+    var meshes=network.Junctions.Single().Meshes;
+    var curbs=meshes.Where(m=>m.Type==ComponentType.Curb&&m.Component.Contains("rounded end")).ToList();
+    if(curbs.Count!=2)throw new Exception("Missing sidewalk cap curbs");
+    var walks=meshes.Where(m=>m.Type==ComponentType.Sidewalk).SelectMany(m=>m.Vertices.Take(m.PatchTopVertexCount)).ToList();
+    var gutter=meshes.Where(m=>m.Type==ComponentType.Gutter).SelectMany(m=>m.Vertices.Take(m.PatchTopVertexCount)).ToList();
+    int checkedRise=0;
+    foreach(var mesh in curbs){
+        CheckSolid(mesh);int n=mesh.PatchTopVertexCount;
+        for(int i=0;i<n;i+=2){
+            var front=mesh.Vertices[i];var back=mesh.Vertices[i+1];
+            if(!walks.Any(p=>(p-back).Length<1e-7))throw new Exception("Curb detached from sidewalk cap");
+            Near(front.Z,back.Z);
+            Near((mesh.Vertices[n+i]-front).Length,.3);
+            Near((mesh.Vertices[n+i+1]-back).Length,.3);
+            if(i>0){
+                var tangent=(back-mesh.Vertices[i-1]).XY.Unit;
+                Near(Math.Abs((back-front).XY.Dot(tangent.Left)),.15);
+            }
+            var ground=gutter.Where(p=>(p.XY-back.XY).Length<1e-7).ToList();
+            foreach(var p in ground){Near(back.Z-p.Z,.15);checkedRise++;}
+        }
+    }
+    if(checkedRise<4)throw new Exception("Curb did not follow the gutter return");
+});
 Test("Matching sidewalks ease between their full widths around a corner",()=>{
     var a=JunctionRoad(new(-80,0),new(80,0));var b=JunctionRoad(new(0,0),new(0,60));
     foreach(var c in b.Section.Left.Concat(b.Section.Right).Where(c=>c.Type==ComponentType.Sidewalk))c.Width=2.4;

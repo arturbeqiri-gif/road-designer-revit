@@ -122,3 +122,10 @@ Missing curb/sidewalk bands now end on the rounded return, retaining the origina
 Core 83/83 and WPF 20/20 passed, including rounded-cap shape, manifold solids, exact approach seams, gutter continuity, width changes and an outside sidewalk rail that starts changing elevation before the arc with the source approach grade. The saved Road 01/Road 02 fixture at radius 3 m and requested 5 m distance also checks against triangulation slivers.
 
 Actual Revit 2027.4 (27.4.0.31) generated and saved both Road 01/Road 02 and Road 01/Road 03 intersections on a separate copy. Road 02 used fitted approaches 7.75 / 9.25 / 7.75 m with peak pavement slope 14.6062%. Road 03 retained a steep-surface warning at 26.7529%. Runtime result and model are under LocalAppData/RevitRoadDesigner/HostTests/2027/arc-caps-final-20261219T233107/input.txt and input.rvt.
+
+## Fixed-section curb at sidewalk caps — 2026-12-20
+
+The curb now follows the sidewalk's entire rounded cap. Its back rail shares the sidewalk boundary, while its front rail offsets that boundary by the configured width. The gutter's graded top surface supplies the curb rise along the cap. Solid thickness is fixed. Approach seam vertices still match the original curb and sidewalk sections.
+
+Core 84/84 and WPF 20/20 passed. A dedicated test checks perpendicular width 0.15 m, rise 0.15 m above the gutter, vertical thickness 0.30 m, shared sidewalk vertices and closed consistently oriented solids. These dimensions come from the test section; production uses the stored component values.
+Actual Revit 2027.4 also generated and saved both Road 01/Road 02 and Road 01/Road 03 connections on a separate saved-model copy. Result and RVT are under LocalAppData/RevitRoadDesigner/HostTests/2027/fixed-curb-20261219T235938/input.txt and input.rvt.

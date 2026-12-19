@@ -2,7 +2,7 @@
 
 ## Sidewalk contact
 
-Missing curbs and sidewalks end on the sampled rounded return, using the requested curb radius and the gutter boundary. Their outer rails keep the source alignment offsets. The cut cap retains the intermediate arc vertices; the gutter continues through the intersection with its normal width transition. Matching outer bands still connect around the return.
+At a missing-sidewalk connection, the sidewalk ends on the sampled rounded return, using the requested curb radius and the gutter boundary. Its curb follows the complete sidewalk boundary with a fixed section width, vertical rise and thickness. The sidewalk outside rail keeps its source alignment offset. The curb back shares every sidewalk cap vertex; its front uses a constant perpendicular offset with mitered sampled joints. The cap rise follows the gutter with the configured curb step. The cut cap retains the intermediate arc vertices; the gutter continues through the intersection with its normal width transition. Matching outer bands still connect around the return.
 
 Pavement, curb and sidewalk rails use a cubic elevation transition over the complete approach and return. Each rail meets the saved section at its own elevation and longitudinal grade. The outside sidewalk elevation begins changing before the radius tangent. Automatic approach fitting reserves at least 3 m, or the return radius if larger, before the tangent. When automatic fitting is disabled, insufficient transition space produces an approach-distance error.
 

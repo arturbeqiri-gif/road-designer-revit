@@ -188,6 +188,7 @@ public static partial class JunctionBuilder
             double Rise(SectionComponent c)=>c.ElevationOffset+c.Width*c.SlopePercent/100;
             int li=0,ri=0;
             var counts=new Dictionary<ComponentType,int>();
+            var pendingCurbs=new Dictionary<bool,(ComponentMesh Mesh,SectionComponent Component)>();
             while(li<l.Count||ri<r.Count)
             {
                 double lw=l.Take(li).Sum(c=>c.Width),rw=r.Take(ri).Sum(c=>c.Width);
@@ -203,16 +204,35 @@ public static partial class JunctionBuilder
                     ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
                 var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
                 if(kind is ComponentType.Curb or ComponentType.Sidewalk && (first==null||last==null) && fittings[index]!=null){
+                    bool fromFirst=first!=null;
+                    var sourceBands=fromFirst?l:r;
+                    if(kind==ComponentType.Curb && sourceBands.Skip(fromFirst?li:ri).FirstOrDefault()?.Type==ComponentType.Sidewalk){
+                        mesh.Component="Curb rounded end "+(index+1);
+                        pendingCurbs.Add(fromFirst,(mesh,source));
+                        continue;
+                    }
                     double gutterLeft=l.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
                     double gutterRight=r.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
-                    var cut=path.Select(p=>{
+                    bool curbAlongBoundary=kind==ComponentType.Sidewalk&&pendingCurbs.ContainsKey(fromFirst);
+                    double GutterHeight(Arm owner,bool isLeft,double station){
+                        var side=isLeft?owner.Left:owner.Right;
+                        var edge=side.Bands.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).LastOrDefault()??side.Pavement[^1];
+                        return owner.Road.Profile.ElevationAt(station)+Site.Heights(owner.Road,owner.Sign>0?isLeft:!isLeft,edge,station).outer;
+                    }
+                    var cut=path.Select((p,k)=>{
                         double t=p.Blend;t=t*t*(3-2*t);
                         var xy=p.Point+p.Normal*Mix(gutterLeft,gutterRight,t);
-                        return new V3(xy.X,xy.Y,p.Z);
+                        double z=curbAlongBoundary?GradeRail(path,k,arm,nextArm,
+                            s=>GutterHeight(arm,true,s),s=>GutterHeight(nextArm,false,s)):p.Z;
+                        return new V3(xy.X,xy.Y,z);
                     }).ToList();
                     if(first==null)cut.Reverse();
                     mesh.Component=kind+" rounded end "+(index+1);
-                    RoundedBandEnd(mesh,first!=null?arm:nextArm,first!=null,source,first!=null?lw:rw,cut,j.Center);
+                    var contact=RoundedBandEnd(mesh,fromFirst?arm:nextArm,fromFirst,source,fromFirst?lw:rw,cut,j.Center,curbAlongBoundary);
+                    if(kind==ComponentType.Sidewalk && pendingCurbs.Remove(fromFirst,out var curb)){
+                        CurbAlongSidewalk(curb.Mesh,curb.Component,fromFirst?arm:nextArm,fromFirst,contact,j.Center);
+                        returns.Add(curb.Mesh);
+                    }
                     returns.Add(mesh);j.DesignNotes.Add($"Return {index+1}: {kind} ends on the rounded return.");
                     continue;
                 }
