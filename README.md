@@ -14,7 +14,7 @@ The curved-approach correction supports circular/straight approaches, automatic 
 
 **Mixed sections and deletion:** Urban/Rural/Pedestrian connections support different curb/sidewalk configurations. Road Manager detects missing model geometry and can delete a road together with its connections; surviving neighbors are marked for regeneration. [Workflow and limits](docs/MIXED_JUNCTIONS_AND_DELETE.md).
 
-**Sidewalk contact and slabs:** different section layouts meet edge to edge. When the component layout matches, the sidewalk width changes smoothly around the return. Compatible pavement halves form one Floor/DirectShape per interval across the axis. Dependent spot elevations/coordinates are restored during regeneration. [Current behavior and testing](docs/ANNOTATIONS_AND_SIDEWALK_CONTACT.md).
+**Sidewalk contact and slabs:** missing curbs and sidewalks terminate on the rounded return while gutters continue through it. Sidewalk elevations transition from before the radius tangent. When the component layout matches, the sidewalk width changes smoothly around the return. Compatible pavement halves form one Floor/DirectShape per interval across the axis. Dependent spot elevations/coordinates are restored during regeneration. [Current behavior and testing](docs/ANNOTATIONS_AND_SIDEWALK_CONTACT.md).
 
 ## Build and install
 

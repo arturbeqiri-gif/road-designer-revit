@@ -2,7 +2,9 @@
 
 ## Sidewalk contact
 
-Where the two approaches have different sequences of components, the curb and sidewalk follow their own alignment to the crossing edge. Each component ends with its own full width and thickness. Matching components on compatible sections continue around the return; different widths ease between the two design values with a level transition rate at both ends.
+Missing curbs and sidewalks end on the sampled rounded return, using the requested curb radius and the gutter boundary. Their outer rails keep the source alignment offsets. The cut cap retains the intermediate arc vertices; the gutter continues through the intersection with its normal width transition. Matching outer bands still connect around the return.
+
+Pavement, curb and sidewalk rails use a cubic elevation transition over the complete approach and return. Each rail meets the saved section at its own elevation and longitudinal grade. The outside sidewalk elevation begins changing before the radius tangent. Automatic approach fitting reserves at least 3 m, or the return radius if larger, before the tangent. When automatic fitting is disabled, insufficient transition space produces an approach-distance error.
 
 The same junction plan supplies the preview and the Revit elements. Apply the network to regenerate existing geometry.
 

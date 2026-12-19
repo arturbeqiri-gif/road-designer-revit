@@ -114,3 +114,11 @@ See [ANNOTATIONS_AND_SIDEWALK_CONTACT.md](ANNOTATIONS_AND_SIDEWALK_CONTACT.md) f
 The saved reproduction uses Road 01 / Road 03, stations 101.560 / 37.984 m, radius 3 m and approach 10 m. The former triangulation rejected the junction above 25%. Interior diagonal changes and boundary-derived grading reduce the peak to 27.6209467%. This remains a steep design and the editor displays its warning while allowing Apply.
 
 Core 81/81 and WPF 19/19 passed. The regression checks closed solids, all approach seam vertices, actual slope reporting and an enabled Apply action with a visible warning. Actual Revit 2027.4 (27.4.0.31) generated and saved the junction on a separate copy of the model. Result is under LocalAppData/RevitRoadDesigner/HostTests/2027/slope-fixed-20261219T200408/input.txt. The original user model was not edited by the host test.
+
+## Rounded band ends and approach grading — 2026-12-19
+
+Missing curb/sidewalk bands now end on the rounded return, retaining the original outside alignment offsets and all sampled arc vertices. Gutters continue through the return. Matching pavement, curb and sidewalk elevation rails use cubic grading over the full approach with saved endpoint grades. Automatic fitting reserves at least 3 m or one radius before the tangent. The uninterrupted opposite side of the same road retains its original grading.
+
+Core 83/83 and WPF 20/20 passed, including rounded-cap shape, manifold solids, exact approach seams, gutter continuity, width changes and an outside sidewalk rail that starts changing elevation before the arc with the source approach grade. The saved Road 01/Road 02 fixture at radius 3 m and requested 5 m distance also checks against triangulation slivers.
+
+Actual Revit 2027.4 (27.4.0.31) generated and saved both Road 01/Road 02 and Road 01/Road 03 intersections on a separate copy. Road 02 used fitted approaches 7.75 / 9.25 / 7.75 m with peak pavement slope 14.6062%. Road 03 retained a steep-surface warning at 26.7529%. Runtime result and model are under LocalAppData/RevitRoadDesigner/HostTests/2027/arc-caps-final-20261219T233107/input.txt and input.rvt.

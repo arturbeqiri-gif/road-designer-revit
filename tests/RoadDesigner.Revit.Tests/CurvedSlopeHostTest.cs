@@ -23,12 +23,22 @@ public sealed class CurvedSlopeHostTest:IExternalApplication
                 var roads=RoadStore.All(doc).Select(x=>x.Road).ToList();
                 File.WriteAllText(Path.ChangeExtension(input,"json"),RoadJson.Write(roads));
                 Log("Revit "+ui.Application.VersionBuild+" / saved roads "+roads.Count);
-                var a=roads.Single(r=>r.Name=="Road 01");var b=roads.Single(r=>r.Name=="Road 03");
-                var hit=JunctionFinder.Find(a,b).OrderBy(h=>Math.Abs(h.StationA-101.560)+Math.Abs(h.StationB-37.984)).First();
-                var definition=new JunctionDefinition{RoadAId=a.Id,RoadBId=b.Id,Center=hit.Center,CurbRadius=3,Setback=10};
-                var plan=JunctionNetwork.Build(roads,JunctionStore.All(doc).Select(x=>x.Definition).Append(definition),[a.Id,b.Id]);
-                Log("Preview slope "+plan.Junctions.Single(j=>j.Definition.Id==definition.Id).MaximumSurfaceSlopePercent);
-                JunctionService.Apply(doc,definition);
+                var a=roads.Single(r=>r.Name=="Road 01");
+                foreach(var (name,station,distance) in new[]{("Road 02",39.475,5d),("Road 03",101.560,10d)}){
+                    var b=roads.Single(r=>r.Name==name);
+                    var hit=JunctionFinder.Find(a,b).OrderBy(h=>Math.Abs(h.StationA-station)).First();
+                    var definition=JunctionStore.All(doc).Select(x=>x.Definition).FirstOrDefault(j=>
+                        new HashSet<Guid>{j.RoadAId,j.RoadBId}.SetEquals(new[]{a.Id,b.Id}))??
+                        new JunctionDefinition{RoadAId=a.Id,RoadBId=b.Id};
+                    definition.Center=hit.Center;definition.CurbRadius=3;definition.Setback=distance;
+                    var existing=JunctionStore.All(doc).Select(x=>x.Definition).Where(j=>j.Id!=definition.Id);
+                    var plan=JunctionNetwork.Build(RoadStore.All(doc).Select(x=>x.Road),existing.Append(definition),[a.Id,b.Id]);
+                    var junction=plan.Junctions.Single(j=>j.Definition.Id==definition.Id);
+                    Log(name+" preview slope "+junction.MaximumSurfaceSlopePercent+" / "+string.Join(" ",junction.Definition.DesignNotes));
+                    JunctionService.Apply(doc,definition);
+                    if(JunctionStore.All(doc).Single(j=>j.Definition.Id==definition.Id).Definition.GeneratedState.GeneratedComponents.Count==0)
+                        throw new Exception("No generated intersection solids");
+                }
                 doc.Save();
                 Log("PASS actual Revit solids, screenshot stations and settings.");
             }finally{doc.Close(false);}

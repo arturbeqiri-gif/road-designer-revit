@@ -163,6 +163,26 @@ static class Program
                 throw new Exception("Missing Apply action or visible warning");
             editor.Close();
         });
+        Test("Mixed pedestrian branch preview has rounded band ends and gutter returns",()=>{
+            var main=RoadJson.Clone(road);main.Profile.Points.ForEach(p=>p.Elevation=10);
+            foreach(var side in new[]{main.Section.Left,main.Section.Right})Site.Insert(side,true);
+            var branch=RoadJson.Clone(main);branch.Id=Guid.NewGuid();branch.Name="Pedestrian branch";
+            branch.Section=TypicalSection.Preset("Pedestrian Road");
+            branch.Alignment.Segments=[new(){Start=new(50,0),End=new(50,60)}];
+            branch.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=60,Elevation=11}];
+            var j=new JunctionDefinition{RoadAId=main.Id,RoadBId=branch.Id,Center=new(50,0),CurbRadius=3,Setback=5};
+            var editor=new JunctionEditor([main,branch],[j],main.Id,branch.Id);editor.Show();editor.UpdateLayout();
+            if(!editor.Rebuild())throw new Exception("Mixed rounded junction unavailable");
+            var meshes=editor.CurrentPlan!.Junctions.Single().Meshes;
+            if(meshes.Count(m=>m.Component.Contains("rounded end"))!=4||
+               meshes.Count(m=>m.Type==ComponentType.Gutter)!=3)throw new Exception("Missing rounded caps or gutters");
+            Children<Button>(editor).Single(b=>Equals(b.Content,"Plan")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            editor.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);
+            var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using(var output=File.Create("artifacts/rounded-caps-preview.png"))encoder.Save(output);
+            editor.Close();
+        });
         Test("Section directly requests road generation",()=>{
             var w=new RoadEditor(road,"Preview");
             w.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{

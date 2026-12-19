@@ -86,23 +86,18 @@ public static partial class JunctionBuilder
         var arms=new List<Arm>();Add(a,hit.StationA);Add(b,hit.StationB);arms=arms.OrderBy(arm=>Math.Atan2(arm.CenterDirection.Y,arm.CenterDirection.X)).ToList();
         var fittings=new Fillet?[arms.Count];
         var radii=Enumerable.Repeat(j.CurbRadius,arms.Count).ToArray();
-        var butt=new ButtJoint?[arms.Count];
         for(int i=0;i<arms.Count;i++)
         {
             var arm=arms[i];var next=arms[(i+1)%arms.Count];
             if(arm.Road.Id==next.Road.Id&&arm.Sign!=next.Sign)continue;
-            if(!SameLayout(arm.Left,next.Right)){
-                var joint=new ButtJoint(arm,next);butt[i]=joint;
-                Adjust(arm,joint.First.Max(e=>e.Distance));Adjust(next,joint.Second.Max(e=>e.Distance));
-                continue;
-            }
             double outside=Math.Max(arm.Left.OutsideWidth,next.Right.OutsideWidth);
             if(j.AutoFitApproaches && radii[i]<=outside+.1){
                 radii[i]=outside+.25;
                 j.DesignNotes.Add($"Corner {i+1}: radius increased to {radii[i]:F2} m to clear the wider section.");
             }
             var fit=FitReturn(arm,next,radii[i]);fittings[i]=fit;
-            Adjust(arm,fit.A);Adjust(next,fit.B);
+            double transition=Math.Max(3,radii[i]);
+            Adjust(arm,fit.A+transition);Adjust(next,fit.B+transition);
         }
         if(arms.Any(arm=>Math.Abs(arm.CutDistance-j.Setback)>0.01))j.DesignNotes.Add($"Approaches fitted automatically: {string.Join(", ",arms.Select(arm=>$"{arm.Road.Name} {(arm.Sign>0?"+":"−")} {arm.CutDistance:F2} m"))}.");
         var allSides=arms.SelectMany(arm=>new[]{arm.Left,arm.Right}).ToList();double thickness=allSides[0].Pavement[0].Thickness;
@@ -113,12 +108,11 @@ public static partial class JunctionBuilder
         for(int i=0;i<arms.Count;i++)
         {
             var arm=arms[i];var next=arms[(i+1)%arms.Count];foreach(var p in arm.CutLine())Append(p);
-            if(butt[i] is {} joint){
-                joint.Build(j.Center,j.Id,i,Append,returns);
-                j.DesignNotes.Add($"Corner {i+1}: differing sections meet at a butt joint.");
-                continue;
-            }
             var path=Return(arm,next,radii[i],fittings[i]);
+            var graded=path.Select((p,k)=>p with {Z=GradeRail(path,k,arm,next,
+                station=>arm.Road.Profile.ElevationAt(station)+Site.Heights(arm.Road,arm.Sign>0,arm.Left.Pavement[^1],station).outer,
+                station=>next.Road.Profile.ElevationAt(station)+Site.Heights(next.Road,next.Sign<0,next.Right.Pavement[^1],station).outer)}).ToList();
+            path=graded;
             foreach(var p in path.Skip(1))Append(new(p.Point.X,p.Point.Y,p.Z));
             BuildBands(arm,next,path,i);
         }
@@ -184,7 +178,6 @@ public static partial class JunctionBuilder
         {
             var left=arm.Left;var right=nextArm.Right;
             if(fittings[index]!=null && radii[index]<=Math.Max(left.OutsideWidth,right.OutsideWidth)+0.1)throw new ArgumentException("Curb radius must exceed the combined curb and sidewalk width by at least 0.1 m.");
-            if((left.Curb==null)!=(right.Curb==null))j.DesignNotes.Add($"Return {index+1}: curb widths and elevations taper where the adjoining road has no curb.");
             double Mix(double x,double y,double t)=>x+(y-x)*t;
             // Align the ordered outer bands. Missing components taper to zero width.
             var l=left.Bands;var r=right.Bands;
@@ -209,16 +202,38 @@ public static partial class JunctionBuilder
                 string key=ordinal==0&&kind is ComponentType.Curb or ComponentType.Sidewalk
                     ?(kind==ComponentType.Curb).ToString():$"{kind}/{ordinal}";
                 var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Component=$"{kind} return {index+1}",Type=kind,Thickness=source.Thickness,HasVariableThickness=Math.Abs(firstThickness-lastThickness)>1e-6,Material=source.Material};
+                if(kind is ComponentType.Curb or ComponentType.Sidewalk && (first==null||last==null) && fittings[index]!=null){
+                    double gutterLeft=l.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
+                    double gutterRight=r.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
+                    var cut=path.Select(p=>{
+                        double t=p.Blend;t=t*t*(3-2*t);
+                        var xy=p.Point+p.Normal*Mix(gutterLeft,gutterRight,t);
+                        return new V3(xy.X,xy.Y,p.Z);
+                    }).ToList();
+                    if(first==null)cut.Reverse();
+                    mesh.Component=kind+" rounded end "+(index+1);
+                    RoundedBandEnd(mesh,first!=null?arm:nextArm,first!=null,source,first!=null?lw:rw,cut,j.Center);
+                    returns.Add(mesh);j.DesignNotes.Add($"Return {index+1}: {kind} ends on the rounded return.");
+                    continue;
+                }
                 var samples=new List<(V3 Near,V3 Far,double Width,double Depth)>();
                 for(int k=0;k<path.Count;k++)
                 {
                     var p=path[k];double t=p.Blend;
                     // Ease width, depth and height changes into each tangent.
-                    t=t*t*(3-2*t);double offset=Mix(lw,rw,t),z=p.Z+Mix(lh,rh,t);
+                    t=t*t*(3-2*t);double offset=Mix(lw,rw,t);
 
-                    z+=Mix(first?.ElevationOffset??0,last?.ElevationOffset??0,t);
+                    double Inner(Arm owner,bool isLeft,SectionComponent? c,double station,double priorRise){
+                        if(c==null)return owner.Road.Profile.ElevationAt(station)+
+                            Site.Heights(owner.Road,owner.Sign>0?isLeft:!isLeft,(isLeft?owner.Left:owner.Right).Pavement[^1],station).outer+priorRise;
+                        return owner.Road.Profile.ElevationAt(station)+Site.Heights(owner.Road,owner.Sign>0?isLeft:!isLeft,c,station).inner;
+                    }
+                    double z=GradeRail(path,k,arm,nextArm,s=>Inner(arm,true,first,s,lh),s=>Inner(nextArm,false,last,s,rh));
                     double width=Mix(first?.Width??0,last?.Width??0,t);
-                    double far=z+Mix((first?.Width??0)*(first?.SlopePercent??0),(last?.Width??0)*(last?.SlopePercent??0),t)/100;
+                    double far=GradeRail(path,k,arm,nextArm,
+                        s=>Inner(arm,true,first,s,lh)+(first?.Width??0)*(first?.SlopePercent??0)/100,
+                        s=>Inner(nextArm,false,last,s,rh)+(last?.Width??0)*(last?.SlopePercent??0)/100);
+                    if(width<=1e-7)far=z;
                     var nearXY=p.Point+p.Normal*offset-j.Center;var farXY=p.Point+p.Normal*(offset+width)-j.Center;
                     samples.Add((new(nearXY.X,nearXY.Y,z),new(farXY.X,farXY.Y,far),width,Mix(firstThickness,lastThickness,t)));
                 }

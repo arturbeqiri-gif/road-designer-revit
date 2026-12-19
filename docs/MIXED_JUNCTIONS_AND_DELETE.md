@@ -4,7 +4,7 @@
 
 Urban, Rural and Pedestrian roads can connect without requiring identical optional curbs/sidewalks. Existing junction settings and the explicit Apply workflow are retained.
 
-Matching layouts interpolate width, elevation and thickness around the return. With different layouts, the bands end against the other approach, including pedestrian branches. See [sidewalk contact](ANNOTATIONS_AND_SIDEWALK_CONTACT.md).
+Matching layouts interpolate width, elevation and thickness around the return. Missing curbs and sidewalks end on the curved gutter/pavement return, including pedestrian branches. Automatic fitting reserves space before the tangent for the outside sidewalk elevation transition. See [sidewalk contact](ANNOTATIONS_AND_SIDEWALK_CONTACT.md).
 
 Pedestrian paving next to the centerline is accepted as junction pavement. The central pavement uses the main road's material; approach materials outside the junction are retained, and differing pavement materials are reported in design notes. Returns use their first available side's material.
 

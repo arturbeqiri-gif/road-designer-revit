@@ -12,7 +12,7 @@ public static partial class JunctionBuilder
             return (n.X*n.X+n.Y*n.Y)/(n.Z*n.Z);
         }
         bool Positive(int a,int b,int c)=>(points[b].XY-points[a].XY).Cross(points[c].XY-points[a].XY)>1e-9;
-        for(int pass=0;pass<triangles.Count;pass++){
+        for(int pass=0;pass<triangles.Count*10;pass++){
             bool changed=false;
             var edges=new Dictionary<(int,int),(int Face,int Opposite)>();
             for(int i=0;i<triangles.Count;i++){

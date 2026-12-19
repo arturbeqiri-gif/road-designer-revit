@@ -186,7 +186,7 @@ Test($"Mixed preset junction {main} / {branch}",()=>
 Test("Curved mixed widths and missing curb/trotuar",()=>
 {
     var a=JunctionRoad(new(0,0),new(40,0));a.Alignment.Segments=[new(){Start=new(0,0),End=new(40,0),Center=new(20,0),Sweep=-Math.PI}];a.Profile.Points[^1].Station=a.Length;var hit=a.Alignment.At(25.102).Point;var d=new V2(1,1).Unit;var b=JunctionRoad(hit-d*8,hit+d*60);b.Section=TypicalSection.Preset("Rural Road");var j=Connect(a,b);j.Center=hit;j.CurbRadius=3;j.Setback=5;
-    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);foreach(var mesh in network.Junctions.Single().Meshes)CheckSolid(mesh);CheckSeams(network);if(!network.Junctions.Single().Definition.DesignNotes.Any(n=>n.Contains("butt joint")))throw new Exception("Transition not reported");
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);foreach(var mesh in network.Junctions.Single().Meshes)CheckSolid(mesh);CheckSeams(network);if(!network.Junctions.Single().Definition.DesignNotes.Any(n=>n.Contains("rounded return")))throw new Exception("Transition not reported");
 });
 Test("Return thickness interpolates between different sidewalk sections",()=>
 {
@@ -233,14 +233,12 @@ Test("Missing branch sidewalk terminates at the crossing road",()=>
     if(caps.Count!=2)throw new Exception("Expected one full-width cap on each side of the branch");
     foreach(var cap in caps){
         CheckSolid(cap);
-        if(cap.PatchTopVertexCount%2!=0)throw new Exception("Curved corner pocket should not be generated");
-        for(int i=0;i<cap.PatchTopVertexCount;i+=2){
-            var inner=cap.Vertices[i];var outer=cap.Vertices[i+1];
-            Near(inner.X,outer.X);Near(outer.Y-inner.Y,1.5);Near(outer.Y,5.15);
-        }
-        Near(cap.Vertices.Take(cap.PatchTopVertexCount).Min(p=>Math.Abs(p.X)),3.65);
+        var top=cap.Vertices.Take(cap.PatchTopVertexCount).ToList();
+        var onArc=top.Where(p=>Math.Abs((p.XY-new V2(Math.Sign(p.X)*6.5,6.5)).Length-3)<1e-6).ToList();
+        if(onArc.Count<4)throw new Exception("Cap must contain the sampled radius");
+        Near(top.Max(p=>p.Y),5.15);Near(top.Min(p=>p.Y),3.65);
     }
-    if(!plan.Definition.DesignNotes.Any(n=>n.Contains("butt joint")))throw new Exception("Contact behavior not reported");
+    if(!plan.Definition.DesignNotes.Any(n=>n.Contains("rounded return")))throw new Exception("Contact behavior not reported");
 });
 Test("Matching sidewalks ease between their full widths around a corner",()=>{
     var a=JunctionRoad(new(-80,0),new(80,0));var b=JunctionRoad(new(0,0),new(0,60));
@@ -257,17 +255,37 @@ Test("Matching sidewalks ease between their full widths around a corner",()=>{
         if(widths.Zip(widths.Skip(1),(x,y)=>y-x).Any(delta=>delta< -1e-8))throw new Exception("Width reverses");
     }
 });
+Test("Sidewalk outside elevation transitions before the radius with a matching approach grade",()=>{
+    var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,80));
+    a.Profile.Points[0].Elevation=8;a.Profile.Points[^1].Elevation=12;
+    b.Profile.Points[0].Elevation=10;b.Profile.Points[^1].Elevation=14;
+    var j=Connect(a,b);j.Setback=5;j.CurbRadius=3;
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);CheckSeams(network);
+    var plan=network.Junctions.Single();
+    if(plan.EffectiveSetback<9.5)throw new Exception("No transition length ahead of radius");
+    var m=plan.Meshes.First(m=>m.Type==ComponentType.Sidewalk&&m.Component.Contains("return")&&m.Vertices[1].Y>0&&m.Vertices[1].X>0);
+    var p=m.Vertices[1]+new V3(plan.Definition.Center.X,plan.Definition.Center.Y,0);
+    var q=m.Vertices[3]+new V3(plan.Definition.Center.X,plan.Definition.Center.Y,0);
+    var h=JunctionFinder.Project(a,p.XY);var k=JunctionFinder.Project(a,q.XY);
+    var road=network.Roads.Single(r=>r.Id==a.Id);
+    bool left=(p.Y>0);var component=(left?road.Section.Left:road.Section.Right).Single(c=>c.Type==ComponentType.Sidewalk);
+    double Original(double station)=>road.Profile.ElevationAt(station)+Site.Heights(road,left,component,station).outer;
+    Near(p.Z,Original(h.Station));
+    if(Math.Abs(q.Z-Original(k.Station))<1e-6)throw new Exception("Outside elevation is unchanged until the arc");
+    Near((q.Z-p.Z)/(k.Station-h.Station),.02,.015);
+    foreach(var mesh in plan.Meshes)CheckSolid(mesh);
+});
 Test("Geometry diagnostics format without recursive computed properties",()=>{if(new V2(1,2).ToString().Length>100||new V3(1,2,3).ToString().Length>100)throw new Exception("Invalid diagnostic text");});
 Test("Curved sidewalk outside rail continues its original alignment offset",()=>
 {
     var a=JunctionRoad(new(0,0),new(40,0));a.Alignment.Segments=[new(){Start=new(0,0),End=new(40,0),Center=new(20,0),Sweep=-Math.PI}];a.Profile.Points[^1].Station=a.Length;var hit=a.Alignment.At(25.102).Point;var d=new V2(1,1).Unit;var b=JunctionRoad(hit-d*8,hit+d*60);b.Section=TypicalSection.Preset("Rural Road");var j=Connect(a,b);j.Center=hit;j.CurbRadius=3;j.Setback=5;var plan=JunctionBuilder.Build(j,a,b);
-    var ends=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk&&m.Component.Contains(" end ")).ToList();
+    var ends=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk&&m.Component.Contains("rounded end")).ToList();
     if(ends.Count!=2)throw new Exception("Expected two sidewalk ends");
     foreach(var mesh in ends){
         CheckSolid(mesh);
-        for(int i=1;i<mesh.PatchTopVertexCount;i+=2)Near(JunctionFinder.Project(a,mesh.Vertices[i].XY+plan.Definition.Center).Distance,5.15,1e-7);
-        foreach(var tip in mesh.Vertices.Skip(mesh.PatchTopVertexCount-2).Take(2))
-            Near(JunctionFinder.Project(b,tip.XY+plan.Definition.Center).Distance,3.75,1e-7);
+        var offsets=mesh.Vertices.Take(mesh.PatchTopVertexCount).Select(p=>JunctionFinder.Project(a,p.XY+plan.Definition.Center).Distance).ToList();
+        Near(offsets.Max(),5.15,1e-7);Near(offsets.Min(),3.65,1e-7);
+        if(offsets.Any(d=>d>5.15+1e-7||d<3.65-1e-7))throw new Exception("Sidewalk leaves its original rails");
     }
 });
 Test("Cross-road references include trimmed geometry and world origins",()=>{
@@ -282,6 +300,23 @@ Test("Cross-road references include trimmed geometry and world origins",()=>{
     Near(longitudinal.AxisElevation,10);
     if(longitudinal.Points.Max(p=>p.Y)-longitudinal.Points.Min(p=>p.Y)<.5)throw new Exception("Missing longitudinal grade");
     if(RoadReferences.Longitudinals(branch,0,[main]).Any())throw new Exception("Distant reference shown");
+});
+Test("Rounded pedestrian branch keeps the gutter continuous and avoids steep triangulation slivers",()=>{
+    var a=RoadJson.Read<List<RoadDefinition>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","CurvedSteepJunction.json")))[0];
+    var b=new RoadDefinition{Name="Pedestrian branch",Origin=new(56.4258638212181,11.7627175303695,0),
+        Section=TypicalSection.Preset("Pedestrian Road"),
+        Alignment=new(){Segments=[new(){Start=new(0,0),End=new(-24.090210326744085,-34.40438586013755)}]},
+        Profile=new(){Points=[new(){Station=0,Elevation=-.9305820764800748},
+            new(){Station=36.910989614690486,Elevation=4.323366370303789},
+            new(){Station=42,Elevation=4.550684656900202}]}};
+    var hit=JunctionFinder.Find(a,b).Single();
+    var j=Connect(a,b);j.Center=hit.Center;j.Setback=5;j.CurbRadius=3;
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);CheckSeams(network);
+    var plan=network.Junctions.Single();
+    if(plan.MaximumSurfaceSlopePercent>16)throw new Exception("Triangulation introduces a steep sliver");
+    if(plan.Meshes.Count(m=>m.Component.Contains("rounded end"))!=4||
+        plan.Meshes.Count(m=>m.Type==ComponentType.Gutter)!=3)throw new Exception("Missing rounded ends or gutters");
+    foreach(var mesh in plan.Meshes)CheckSolid(mesh);
 });
 Test("Curved junction with steep approach grades remains closed and reports its actual slope",()=>{
     var roads=RoadJson.Read<List<RoadDefinition>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","CurvedSteepJunction.json")));
