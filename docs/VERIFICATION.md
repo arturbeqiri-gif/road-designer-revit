@@ -129,3 +129,9 @@ The curb now follows the sidewalk's entire rounded cap. Its back rail shares the
 
 Core 84/84 and WPF 20/20 passed. A dedicated test checks perpendicular width 0.15 m, rise 0.15 m above the gutter, vertical thickness 0.30 m, shared sidewalk vertices and closed consistently oriented solids. These dimensions come from the test section; production uses the stored component values.
 Actual Revit 2027.4 also generated and saved both Road 01/Road 02 and Road 01/Road 03 connections on a separate saved-model copy. Result and RVT are under LocalAppData/RevitRoadDesigner/HostTests/2027/fixed-curb-20261219T235938/input.txt and input.rvt.
+
+## Gutter contact at the fixed-section curb — 2026-12-20
+
+The gutter outside edge now shares the curb front rail at the lower curb elevation. Its inside rail and the intersection pavement outline are regenerated together. The original gutter width transition and approach seam positions are retained. Curve sampling includes all curb-front breakpoints to avoid overlaps between separately tessellated edges.
+
+Core 84/84 and WPF 20/20 passed. The curb regression checks every gutter/curb contact vertex, the 0.15 m rise and triangle footprint intersection area, in addition to fixed curb width/thickness and exact approach seams. Actual Revit 2027.4 generated both saved-model connections and Boolean solid intersections reported zero gutter/rounded-curb overlap volume. Runtime report and RVT are under LocalAppData/RevitRoadDesigner/HostTests/2027/gutter-contact-20261220T010632/input.txt and input.rvt.

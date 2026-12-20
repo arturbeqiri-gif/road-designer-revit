@@ -38,6 +38,18 @@ public sealed class CurvedSlopeHostTest:IExternalApplication
                     JunctionService.Apply(doc,definition);
                     if(JunctionStore.All(doc).Single(j=>j.Definition.Id==definition.Id).Definition.GeneratedState.GeneratedComponents.Count==0)
                         throw new Exception("No generated intersection solids");
+                    var state=JunctionStore.All(doc).Single(j=>j.Definition.Id==definition.Id).Definition.GeneratedState;
+                    var gutterSolids=state.GeneratedComponents.Where(c=>c.Name.Contains("Gutter"))
+                        .SelectMany(c=>doc.GetElement(c.UniqueId).get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>1e-8)).ToList();
+                    var curbSolids=state.GeneratedComponents.Where(c=>c.Name.Contains("Curb rounded end"))
+                        .SelectMany(c=>doc.GetElement(c.UniqueId).get_Geometry(new Options()).OfType<Solid>().Where(s=>s.Volume>1e-8)).ToList();
+                    if(name=="Road 02"&&(gutterSolids.Count==0||curbSolids.Count==0))
+                        throw new Exception("Missing gutter or rounded curb test solids");
+                    foreach(var gutter in gutterSolids)foreach(var curb in curbSolids){
+                        using var overlap=BooleanOperationsUtils.ExecuteBooleanOperation(gutter,curb,BooleanOperationsType.Intersect);
+                        if(overlap.Volume>1e-7)throw new Exception("Actual gutter solid overlaps a curb: "+overlap.Volume);
+                    }
+                    if(curbSolids.Count>0)Log(name+": actual gutter / curb overlap volume is zero.");
                 }
                 doc.Save();
                 Log("PASS actual Revit solids, screenshot stations and settings.");

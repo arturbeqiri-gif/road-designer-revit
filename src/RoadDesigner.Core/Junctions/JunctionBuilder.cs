@@ -113,8 +113,8 @@ public static partial class JunctionBuilder
                 station=>arm.Road.Profile.ElevationAt(station)+Site.Heights(arm.Road,arm.Sign>0,arm.Left.Pavement[^1],station).outer,
                 station=>next.Road.Profile.ElevationAt(station)+Site.Heights(next.Road,next.Sign<0,next.Right.Pavement[^1],station).outer)}).ToList();
             path=graded;
-            foreach(var p in path.Skip(1))Append(new(p.Point.X,p.Point.Y,p.Z));
-            BuildBands(arm,next,path,i);
+            var gutterEdge=BuildBands(arm,next,path,i);
+            foreach(var p in gutterEdge??path.Select(p=>new V3(p.Point.X,p.Point.Y,p.Z)).ToList())Append(p);
         }
         if((ring[0]-ring[^1]).Length<1e-7)ring.RemoveAt(ring.Count-1);
         var triangles=PolygonTriangulator.Triangulate(ring.Select(p=>p.XY-j.Center).ToList());
@@ -174,7 +174,7 @@ public static partial class JunctionBuilder
         void Adjust(Arm arm,double distance)
         {double needed=distance+0.25;if(needed>arm.Available)throw new ArgumentException($"The {j.CurbRadius:F2} m curb radius does not fit on '{arm.Road.Name}'. Reduce the radius or extend that approach.");if(needed>arm.CutDistance){if(!j.AutoFitApproaches)throw new ArgumentException($"Setback is too small for radius {j.CurbRadius:F2} m. Enable automatic approach fitting or increase setback to at least {needed:F2} m.");arm.CutDistance=needed;}}
         void Append(V3 p){if(ring.Count==0||(ring[^1]-p).Length>1e-7)ring.Add(p);}
-        void BuildBands(Arm arm,Arm nextArm,List<EdgePoint> path,int index)
+        List<V3>? BuildBands(Arm arm,Arm nextArm,List<EdgePoint> path,int index)
         {
             var left=arm.Left;var right=nextArm.Right;
             if(fittings[index]!=null && radii[index]<=Math.Max(left.OutsideWidth,right.OutsideWidth)+0.1)throw new ArgumentException("Curb radius must exceed the combined curb and sidewalk width by at least 0.1 m.");
@@ -189,6 +189,8 @@ public static partial class JunctionBuilder
             int li=0,ri=0;
             var counts=new Dictionary<ComponentType,int>();
             var pendingCurbs=new Dictionary<bool,(ComponentMesh Mesh,SectionComponent Component)>();
+            (ComponentMesh Mesh,List<(V3 Near,V3 Far,double Width,double Depth)> Samples)? gutterReturn=null;
+            List<V3>? pavementEdge=null;
             while(li<l.Count||ri<r.Count)
             {
                 double lw=l.Take(li).Sum(c=>c.Width),rw=r.Take(ri).Sum(c=>c.Width);
@@ -231,6 +233,9 @@ public static partial class JunctionBuilder
                     var contact=RoundedBandEnd(mesh,fromFirst?arm:nextArm,fromFirst,source,fromFirst?lw:rw,cut,j.Center,curbAlongBoundary);
                     if(kind==ComponentType.Sidewalk && pendingCurbs.Remove(fromFirst,out var curb)){
                         CurbAlongSidewalk(curb.Mesh,curb.Component,fromFirst?arm:nextArm,fromFirst,contact,j.Center);
+                        if(gutterReturn is {} gutter)
+                            pavementEdge=FitGutterToCurb(gutter.Mesh,gutter.Samples,curb.Mesh,curb.Component.ElevationOffset,fromFirst)
+                                .Select(p=>p+new V3(j.Center.X,j.Center.Y,0)).ToList();
                         returns.Add(curb.Mesh);
                     }
                     returns.Add(mesh);j.DesignNotes.Add($"Return {index+1}: {kind} ends on the rounded return.");
@@ -258,7 +263,9 @@ public static partial class JunctionBuilder
                     samples.Add((new(nearXY.X,nearXY.Y,z),new(farXY.X,farXY.Y,far),width,Mix(firstThickness,lastThickness,t)));
                 }
                 CloseStrip(mesh,samples);returns.Add(mesh);
+                if(kind==ComponentType.Gutter)gutterReturn=(mesh,samples);
             }
+            return pavementEdge;
         }
     }
     static void CloseStrip(ComponentMesh mesh,List<(V3 Near,V3 Far,double Width,double Depth)> samples)

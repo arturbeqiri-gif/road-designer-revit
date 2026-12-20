@@ -264,11 +264,35 @@ Test("Curb follows the sidewalk cap with fixed width, rise and thickness",()=>{
                 var tangent=(back-mesh.Vertices[i-1]).XY.Unit;
                 Near(Math.Abs((back-front).XY.Dot(tangent.Left)),.15);
             }
-            var ground=gutter.Where(p=>(p.XY-back.XY).Length<1e-7).ToList();
-            foreach(var p in ground){Near(back.Z-p.Z,.15);checkedRise++;}
+            var ground=gutter.Where(p=>(p.XY-front.XY).Length<1e-7).ToList();
+            if(ground.Count==0)throw new Exception("Gutter edge does not meet the curb front");
+            foreach(var p in ground){Near(front.Z-p.Z,.15);checkedRise++;}
         }
     }
     if(checkedRise<4)throw new Exception("Curb did not follow the gutter return");
+    double OverlapArea(V2[] a,V2[] b){
+        var polygon=a.ToList();
+        for(int i=0;i<3&&polygon.Count>0;i++){
+            var start=b[i];var direction=b[(i+1)%3]-start;
+            var input=polygon;polygon=[];
+            for(int k=0;k<input.Count;k++){
+                var p=input[k];var q=input[(k+1)%input.Count];
+                double dp=direction.Cross(p-start),dq=direction.Cross(q-start);
+                if(dp>=0)polygon.Add(p);
+                if((dp>0&&dq<0)||(dp<0&&dq>0))polygon.Add(p+(q-p)*(dp/(dp-dq)));
+            }
+        }
+        if(polygon.Count<3)return 0;
+        return Math.Abs(Enumerable.Range(0,polygon.Count).Sum(i=>polygon[i].Cross(polygon[(i+1)%polygon.Count])))/2;
+    }
+    IEnumerable<V2[]> TopTriangles(ComponentMesh mesh)=>mesh.Faces
+        .Where(f=>f.A<mesh.PatchTopVertexCount&&f.B<mesh.PatchTopVertexCount&&f.C<mesh.PatchTopVertexCount)
+        .Select(f=>new[]{mesh.Vertices[f.A].XY,mesh.Vertices[f.B].XY,mesh.Vertices[f.C].XY});
+    foreach(var curb in curbs)
+    foreach(var drain in meshes.Where(m=>m.Type==ComponentType.Gutter))
+    foreach(var first in TopTriangles(curb))
+    foreach(var second in TopTriangles(drain))
+        if(OverlapArea(first,second)>1e-8)throw new Exception($"Gutter overlaps {curb.Component}/{drain.Component}: {OverlapArea(first,second):G5} {string.Join(" ",first)} / {string.Join(" ",second)}");
 });
 Test("Matching sidewalks ease between their full widths around a corner",()=>{
     var a=JunctionRoad(new(-80,0),new(80,0));var b=JunctionRoad(new(0,0),new(0,60));
