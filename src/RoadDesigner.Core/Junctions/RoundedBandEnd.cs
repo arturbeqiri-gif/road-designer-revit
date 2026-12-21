@@ -33,7 +33,7 @@ public static partial class JunctionBuilder
     // A missing outer band ends on the rounded return. Its outside rail follows
     // the original road offset, and the cap retains every sampled return vertex.
     static List<V3> RoundedBandEnd(ComponentMesh mesh,Arm owner,bool left,SectionComponent component,
-        double innerOffset,List<V3> cut,V2 center,bool curbAlongBoundary=false)
+        double innerOffset,List<V3> cut,V2 center,bool curbAlongBoundary=false,bool followCurbBack=false)
     {
         double Offset(V3 p){
             var hit=JunctionFinder.Project(owner.Road,p.XY);
@@ -49,7 +49,9 @@ public static partial class JunctionBuilder
             return a+(b-a)*((lo+hi)/2);
         }
         var boundary=new List<V3>();
-        bool started=false,ended=false;
+        // A continuous curb already defines the inside edge from the approach seam.
+        if(followCurbBack)boundary.Add(cut[0]);
+        bool started=followCurbBack,ended=false;
         for(int i=1;i<cut.Count;i++){
             var a=cut[i-1];var b=cut[i];double x=Offset(a),y=Offset(b);
             if(!started && y>innerOffset+1e-8){
@@ -94,13 +96,19 @@ public static partial class JunctionBuilder
                 if(polygon.Count==0||(p-polygon[^1]).Length>1e-7)polygon.Add(p);
             }
         }
-        Rail(near,innerOffset,innerRise,boundary[0].Z+innerRise,false);
-        foreach(var p in boundary.Skip(1)){
-            double t=Math.Clamp((Offset(p)-innerOffset)/component.Width,0,1);
-            polygon.Add(p+new V3(0,0,innerRise+t*(capOuterRise-innerRise)));
+        double endZ=boundary[^1].Z+capOuterRise;
+        if(followCurbBack){
+            polygon.AddRange(boundary.Select(p=>p+new V3(0,0,component.ElevationOffset)));
+            endZ=polygon[^1].Z;
+        }else{
+            Rail(near,innerOffset,innerRise,boundary[0].Z+innerRise,false);
+            foreach(var p in boundary.Skip(1)){
+                double t=Math.Clamp((Offset(p)-innerOffset)/component.Width,0,1);
+                polygon.Add(p+new V3(0,0,innerRise+t*(capOuterRise-innerRise)));
+            }
         }
         var curbContact=polygon.ToList();
-        Rail(far,innerOffset+component.Width,outerRise,boundary[^1].Z+capOuterRise,true);
+        Rail(far,innerOffset+component.Width,outerRise,endZ,true);
         if((polygon[0]-polygon[^1]).Length<1e-7)polygon.RemoveAt(polygon.Count-1);
         double area=Enumerable.Range(0,polygon.Count).Sum(i=>polygon[i].XY.Cross(polygon[(i+1)%polygon.Count].XY));
         if(area<0)polygon.Reverse();

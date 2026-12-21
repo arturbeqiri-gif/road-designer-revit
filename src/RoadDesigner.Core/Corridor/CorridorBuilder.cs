@@ -6,10 +6,12 @@ namespace RoadDesigner.Core.Corridor;
 public sealed class ComponentMesh
 {
     public List<double> RowStations { get; } = [];
+    public List<int> ParkingRowStarts { get; } = [];
     public Guid ComponentId { get; set; }
     public ComponentType Type { get; set; }
     public double Thickness { get; set; }
     public bool HasVariableThickness { get; set; }
+    public bool RequiresFloor { get; set; }
     public List<Guid> SourceComponentIds { get; set; } = [];
     public List<int> StartSectionIndices { get; set; } = [];
     public List<int> EndSectionIndices { get; set; } = [];
@@ -33,6 +35,15 @@ public static class CorridorBuilder
         foreach(var cut in r.JunctionCuts){values.Add(cut.Start);values.Add(cut.End);}
         var fixedStations=new SortedSet<double>(values);
         var breaks=new SortedSet<double>();
+        foreach(var zone in r.ParkingZones)
+        {
+            fixedStations.UnionWith([zone.Start,zone.Start+zone.Transition,zone.End-zone.Transition,zone.End]);
+            int count=(int)Math.Ceiling(zone.Transition/.75);
+            for(int i=1;i<count;i++){
+                double d=zone.Transition*i/count;
+                values.Add(zone.Start+d);values.Add(zone.End-d);
+            }
+        }
         foreach(var p in r.Controls)
         {
             fixedStations.Add(p.Station-p.Half);
@@ -111,10 +122,35 @@ public static class CorridorBuilder
         var meshes = new List<ComponentMesh>();
         foreach (var (components, sign, side) in new[] { (r.Section.Left, 1, "Left"), (r.Section.Right, -1, "Right") })
         {
-            double offset=0;
-            foreach (var c in components)
+            bool left=sign==1;
+            var parking=r.ParkingZones.Where(p=>p.Left==left).ToArray();
+            int pavement=ParkingZone.Pavement(r,left).Count;
+            double pavementWidth=components.Take(pavement).Sum(c=>c.Width);
+            var roadside=new ParkingRoadside(r,left,pavementWidth,parking);
+            var frames=parking.Length==0?[]:stations.Select(roadside.At).ToArray();
+            if(parking.Length!=0)
             {
-
+                double edge=components.Sum(c=>c.Width);
+                double from=0;
+                foreach(var segment in r.Alignment.Segments)
+                {
+                    double to=from+segment.Length;
+                    if(segment.IsArc&&Math.Sign(segment.Sweep)==sign&&parking.Any(z=>z.Start<to&&z.End>from&&
+                        segment.Radius<=edge+Math.Max(z.WidthAt(from),Math.Max(z.WidthAt(to),
+                            z.WidthAt(Math.Clamp((z.Start+z.End)/2,from,to))))+.1))
+                        throw new ArgumentException("The parking zone is too wide for the inside curve. Reduce its depth or move it.");
+                    from=to;
+                }
+                var outside=frames.Select(f=>f.Edge+f.Normal*(edge-pavementWidth)).ToList();
+                for(int i=0;i<outside.Count-1;i++)for(int j=i+2;j<outside.Count-1;j++)
+                    if(Alignment.HorizontalAlignment.Intersects(outside[i],outside[i+1],outside[j],outside[j+1]))
+                        throw new ArgumentException("The widened parking edge crosses itself. Change the zone or curve.");
+            }
+            double offset=0;
+            for(int componentIndex=0;componentIndex<components.Count;componentIndex++)
+            {
+                var c=components[componentIndex];
+                bool outsideParking=parking.Length>0&&componentIndex>=pavement;
                 bool Paved(int k)=>c.Type==ComponentType.GreenStrip&&r.Controls.Any(p=>p.Driveway&&p.Left==(sign==1)&&Math.Abs((stations[k]+stations[k+1])/2-p.Station)<p.Half);
                 int begin = 0;
                 while (begin < stations.Count - 1)
@@ -123,15 +159,18 @@ public static class CorridorBuilder
                     if(Blocked(begin)){begin++;continue;}
                     int end = begin + 1;
                     while (end < stations.Count - 1 && stations[end] < stations[begin] + r.Sampling.ChunkLength - 1e-6&&!Blocked(end)&&Paved(begin)==Paved(end)) end++;
-                    var mesh = new ComponentMesh { ComponentId=c.Id, Type=c.Type, Thickness=c.Thickness, Component = $"{side} {c.Type}", Material = c.Material, Start = stations[begin], End = stations[end] };
+                    var mesh = new ComponentMesh { ComponentId=c.Id, Type=c.Type, Thickness=c.Thickness, Component = $"{side} {c.Type}", Material = c.Material, Start = stations[begin], End = stations[end],
+                        RequiresFloor=outsideParking&&roadside.Affects(stations[begin],stations[end])&&c.Type is ComponentType.Curb or ComponentType.Gutter or ComponentType.Sidewalk };
                     if(Paved(begin)){mesh.Material="Road Designer - Driveway";mesh.Component=side+" driveway";mesh.Type=ComponentType.Shoulder;}
                     for (int i = begin; i <= end; i++)
                     {
                         double d = stations[i], z = r.Profile.ElevationAt(d);
                         mesh.RowStations.Add(d);
-                        var a = r.Alignment.Offset(d, sign * offset); var b = r.Alignment.Offset(d, sign * (offset + c.Width));
+                        double rise=outsideParking?frames[i].Rise:0;
+                        var a=outsideParking?frames[i].Edge+frames[i].Normal*(offset-pavementWidth):r.Alignment.Offset(d,sign*offset);
+                        var b=outsideParking?frames[i].Edge+frames[i].Normal*(offset-pavementWidth+c.Width):r.Alignment.Offset(d,sign*(offset+c.Width));
                         var (inner,outer)=Site.Heights(r,sign==1,c,d);
-                        double za=z+inner,zb=z+outer;
+                        double za=z+inner+rise,zb=z+outer+rise;
                         mesh.Vertices.AddRange([new(a.X,a.Y,za), new(b.X,b.Y,zb), new(b.X,b.Y,zb-c.Thickness), new(a.X,a.Y,za-c.Thickness)]);
                         if (i > begin)
                         {
@@ -153,6 +192,7 @@ public static class CorridorBuilder
             }
         }
         foreach(var line in r.Markings)meshes.AddRange(line.Build(r,stations));
+        foreach(var zone in r.ParkingZones)meshes.AddRange(ParkingGeometry.Build(r,zone,stations));
         return combineCarriageway?CarriagewayCombiner.Combine(r,meshes):meshes;
     }
     private static double Area(V3 a, V3 b, V3 c) => (b-a).Cross(c-a).Length / 2;

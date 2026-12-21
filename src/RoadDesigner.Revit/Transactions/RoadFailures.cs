@@ -18,8 +18,10 @@ public sealed class RoadFailures(Document doc,Guid roadId,ElementId terrainId):I
                 return FailureProcessingResult.ProceedWithRollBack;
             }
             if(failure.GetSeverity()!=FailureSeverity.Warning||failure.GetFailureDefinitionId()!=BuiltInFailures.OverlapFailures.ToposolidFloorOverlap)continue;
-            var ids=failure.GetFailingElementIds();
-            if(ids.Contains(terrainId)&&ids.Any(id=>doc.GetElement(id) is Floor)&&ids.All(id=>id==terrainId||doc.GetElement(id) is Floor floor&&ComponentOwnership.RoadId(floor)==roadId))
+            // Road generation can overlap terrain even when no excavation host is assigned.
+            var floors=failure.GetFailingElementIds().Concat(failure.GetAdditionalElementIds())
+                .Select(id=>doc.GetElement(id)).OfType<Floor>().ToList();
+            if(floors.Count>0&&floors.All(floor=>ComponentOwnership.RoadId(floor)==roadId))
             {accessor.DeleteWarning(failure);ExpectedTerrainOverlaps++;}
         }
         return FailureProcessingResult.Continue;

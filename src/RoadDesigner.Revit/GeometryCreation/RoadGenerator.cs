@@ -22,6 +22,13 @@ public static class RoadGenerator
         var modified=ComponentOwnership.Modified(doc,work);
         if(modified.Count>0&&resolution==ManualEditResolution.RequireChoice)throw new ManualEditConflict(modified);
         if(resolution==ManualEditResolution.Preserve)work.PreservedComponentIds=work.PreservedComponentIds.Concat(modified.Select(c=>c.ComponentId)).Distinct().ToList();
+        foreach(bool left in work.ParkingZones.Select(z=>z.Left).Distinct())
+        {
+            var side=left?work.Section.Left:work.Section.Right;
+            var roadside=side.SkipWhile(c=>c.Type is ComponentType.TrafficLane or ComponentType.Shoulder);
+            if(roadside.Any(c=>work.PreservedComponentIds.Contains(c.Id)))
+                throw new InvalidOperationException("Parking needs to move the roadside components. Clear the protection on the affected curb, gutter or sidewalk before applying.");
+        }
 
         var meshes=(preparedMeshes??CorridorBuilder.Build(work)).Where(m=>!work.PreservedComponentIds.Contains(m.ComponentId)).ToList();
         var preserved=work.GeneratedComponents.Where(c=>work.PreservedComponentIds.Contains(c.ComponentId)&&doc.GetElement(c.UniqueId) is { } element&&ComponentOwnership.RoadId(element)==work.Id).ToList();
@@ -55,7 +62,8 @@ public static class RoadGenerator
             foreach(var design in meshes)
             {
                 var matId=MaterialId(doc,design);
-                if(work.GeometryMode==GeometryMode.EditableFloors&&design.Type!=ComponentType.Marking)
+                if(design.RequiresFloor||design.Type==ComponentType.Parking||
+                    work.GeometryMode==GeometryMode.EditableFloors&&design.Type!=ComponentType.Marking)
                 {
                     int count=0;
                     foreach(var (part,floor) in EditableFloorBuilder.CreateSpans(doc,work,design,matId))
@@ -77,7 +85,7 @@ public static class RoadGenerator
                 var entity=new Entity(ComponentOwnership.Schema);
                 entity.Set("Json",RoadJson.Write(new{RoadId=work.Id,RoadName=work.Name,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds,Component=mesh.Component,Material=mesh.Material,StationStart=work.StartingStation+mesh.Start,StationEnd=work.StartingStation+mesh.End,Length=mesh.End-mesh.Start,Area=mesh.SurfaceArea,Volume=volume,Units="m,m²,m³",VolumeBasis="Revit closed solid"}));element.SetEntity(entity);
                 element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set($"Road {work.Id} | {mesh.Component} | {mesh.Material} | {mesh.Start:F3}–{mesh.End:F3} m | {volume:F3} m³");
-                records.Add(new(){UniqueId=element.UniqueId,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds.ToList(),Name=mesh.Component,IsFloor=element is Floor,GeometrySignature=ComponentOwnership.Signature(element),OwnedDependentUniqueIds=element.GetDependentElements(null).Select(id=>doc.GetElement(id)).Where(e=>e!=null).Select(e=>e.UniqueId).ToList()});
+                records.Add(new(){UniqueId=element.UniqueId,ComponentId=mesh.ComponentId,SourceComponentIds=mesh.SourceComponentIds.ToList(),Name=mesh.Component,IsFloor=element is Floor,MustRemainFloor=mesh.RequiresFloor||mesh.Type==ComponentType.Parking,GeometrySignature=ComponentOwnership.Signature(element),OwnedDependentUniqueIds=element.GetDependentElements(null).Select(id=>doc.GetElement(id)).Where(e=>e!=null).Select(e=>e.UniqueId).ToList()});
             }
             work.GeneratedComponents=records;work.GeneratedElementUniqueIds=records.Select(r=>r.UniqueId).ToList();work.LastUpdated=DateTimeOffset.Now;work.NeedsUpdate=false;if(persistDefinition)RoadStore.Save(doc,work);
             if(tx.Commit()!=TransactionStatus.Committed)

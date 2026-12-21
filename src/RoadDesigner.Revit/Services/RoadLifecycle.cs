@@ -23,9 +23,9 @@ public static class RoadLifecycle
     {
         var stored=RoadStore.All(doc);var target=stored.SingleOrDefault(r=>r.Road.Id==roadId);
         if(target.Storage==null)return new(0,0);
-        var junctions=JunctionStore.All(doc).Where(j=>j.Definition.RoadAId==roadId||j.Definition.RoadBId==roadId).ToList();
+        var junctions=JunctionStore.All(doc).Where(j=>j.Definition.ContainsRoad(roadId)).ToList();
         var removedIds=junctions.Select(j=>j.Definition.Id).ToHashSet();
-        var neighborIds=junctions.SelectMany(j=>new[]{j.Definition.RoadAId,j.Definition.RoadBId}).Where(id=>id!=roadId).ToHashSet();
+        var neighborIds=junctions.SelectMany(j=>j.Definition.ConnectedRoadIds()).Where(id=>id!=roadId).ToHashSet();
         var survivors=stored.Where(r=>r.Road.Id!=roadId&&(neighborIds.Contains(r.Road.Id)||r.Road.JunctionCuts.Any(c=>removedIds.Contains(c.JunctionId)))).Select(r=>r.Road).ToList();
         var owners=new[]{target.Road}.Concat(junctions.Select(j=>j.Definition.GeneratedState)).ToList();
         var allowed=RoadGeometryDeletion.KnownElements(doc,owners);

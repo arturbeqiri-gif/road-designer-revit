@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Drive can create numbered conflict copies beside an open source file. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);**/* (1).cs</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/* (*).cs</DefaultItemExcludes>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>12.0</LangVersion>

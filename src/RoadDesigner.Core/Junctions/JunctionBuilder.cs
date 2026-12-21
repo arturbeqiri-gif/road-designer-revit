@@ -21,7 +21,7 @@ public static partial class JunctionBuilder
     sealed class Arm
     {
         public required RoadDefinition Road;
-        public double CenterStation,CutDistance,Available;
+        public double CenterStation,CutDistance,Available,MinimumDistance=.05;
         public double CutStation=>CenterStation+Sign*CutDistance;
         public int Sign;
         public V2 Direction=>Tangent(CutDistance);
@@ -54,10 +54,22 @@ public static partial class JunctionBuilder
     readonly record struct EdgePoint(V2 Point,V2 Normal,double Z,double Blend);
 
     public static JunctionPlan Build(JunctionDefinition definition,RoadDefinition a,RoadDefinition b)
+        =>Build(definition,new Dictionary<Guid,RoadDefinition>{{a.Id,a},{b.Id,b}});
+
+    public static JunctionPlan Build(JunctionDefinition definition,IReadOnlyDictionary<Guid,RoadDefinition> roads)
+        =>Build(definition,roads,null);
+
+    internal static JunctionPlan Build(JunctionDefinition definition,IReadOnlyDictionary<Guid,RoadDefinition> roads,
+        IReadOnlyDictionary<Guid,(double Start,double End)>? approachLimits)
     {
-        a.Validate();b.Validate();var j=RoadJson.Clone(definition);j.DesignNotes=[];
+        var j=RoadJson.Clone(definition);j.DesignNotes=[];
         Metric.RequireFinite(j.Setback,j.CurbRadius,j.EndpointSnap,j.MaximumElevationDifference,j.Center.X,j.Center.Y);
-        if(j.Version!=1||j.Id==Guid.Empty||string.IsNullOrWhiteSpace(j.Name)||j.RoadAId!=a.Id||j.RoadBId!=b.Id||a.Id==b.Id)throw new ArgumentException("Invalid intersection definition or road references.");
+        var members=j.ConnectedRoadIds().ToList();
+        if(j.Version is not (1 or JunctionDefinition.MultiRoadVersion)||j.Id==Guid.Empty||string.IsNullOrWhiteSpace(j.Name)||members.Distinct().Count()!=members.Count||
+            members.Any(id=>!roads.ContainsKey(id)))throw new ArgumentException("Invalid intersection definition or road references.");
+        if(members.Count>2)j.Version=JunctionDefinition.MultiRoadVersion;
+        var a=roads[j.RoadAId];var b=roads[j.RoadBId];
+        foreach(var id in members)roads[id].Validate();
         if(j.Setback<3||j.CurbRadius<0.5||j.Setback>250||j.EndpointSnap<0||j.EndpointSnap>5||j.MaximumElevationDifference<0||j.MaximumElevationDifference>1)throw new ArgumentException("Use setbacks 3–250 m, radius ≥ 0.5 m, endpoint snap 0–5 m and elevation tolerance 0–1 m.");
         var hits=JunctionFinder.Find(a,b,j.EndpointSnap);if(hits.Count==0)throw new ArgumentException("The axes do not intersect or meet within the endpoint snap distance.");
         var hit=hits.OrderBy(h=>(h.Center-j.Center).Length).First();
@@ -67,23 +79,33 @@ public static partial class JunctionBuilder
         j.Center=hit.Center;j.StationA=hit.StationA;j.StationB=hit.StationB;
         bool End(RoadDefinition road,double s)=>s<0.001||road.Length-s<0.001;
         bool endA=End(a,hit.StationA),endB=End(b,hit.StationB);
-        int omitB=0;
-        if(!endA&&!endB&&j.TrimShortBranchOverrun)
-        {
-            double threshold=1.5*(j.CurbRadius+Math.Max(Parse(b.Section.Left).Width,Parse(b.Section.Right).Width));
-            if(Math.Min(hit.StationB,b.Length-hit.StationB)<threshold&&Math.Max(hit.StationB,b.Length-hit.StationB)>threshold)
-            {omitB=hit.StationB<b.Length-hit.StationB?-1:1;j.DesignNotes.Add($"T connection: {Math.Min(hit.StationB,b.Length-hit.StationB):F2} m branch overrun is omitted from generated geometry. Its source alignment is retained.");}
-        }
+        int omitB=!endA&&!endB?ShortOverrun(b,hit.StationB):0;
         if(endA&&endB)throw new ArgumentException("This connection has only two arms. T/Y branches require one road endpoint on the interior of the other road; X requires both interiors.");
         if(j.MatchBranchElevation&&(endA||endB||omitB!=0))
         {
             var branch=endA?a:b;double s=endA?hit.StationA:hit.StationB,z=(endA?b:a).Profile.ElevationAt(endA?hit.StationB:hit.StationA);
-            var point=branch.Profile.Points.FirstOrDefault(p=>Math.Abs(p.Station-s)<1e-6);
-            if(point==null){if(branch.Profile.Points.Any(p=>p.CurveLength>0&&Math.Abs(p.Station-s)<p.CurveLength/2))throw new ArgumentException("The branch connection is inside a vertical curve. Adjust that curve or disable automatic elevation matching.");point=new(){Station=s};branch.Profile.Points.Add(point);branch.Profile.Points.Sort((x,y)=>x.Station.CompareTo(y.Station));}point.Elevation=z;branch.Profile.Validate(branch.Length);
+            MatchElevation(branch,s,z);
         }
-        if(Math.Abs(a.Profile.ElevationAt(hit.StationA)-b.Profile.ElevationAt(hit.StationB))>j.MaximumElevationDifference+1e-8)
-            throw new ArgumentException("Road elevations differ beyond the intersection tolerance. Adjust their profiles; grade-separated crossings are not joined automatically.");
-        var arms=new List<Arm>();Add(a,hit.StationA);Add(b,hit.StationB);arms=arms.OrderBy(arm=>Math.Atan2(arm.CenterDirection.Y,arm.CenterDirection.X)).ToList();
+        double elevationA=a.Profile.ElevationAt(hit.StationA),elevationB=b.Profile.ElevationAt(hit.StationB);
+        CheckElevation(elevationA,elevationB);
+        var mainRoad=endA?b:a;
+        double mainElevation=endA?elevationB:elevationA;
+        var stations=new Dictionary<Guid,double>{{a.Id,hit.StationA},{b.Id,hit.StationB}};
+        var arms=new List<Arm>();Add(a,hit.StationA);Add(b,hit.StationB,omitB);
+        foreach(var id in j.AdditionalRoadIds)
+        {
+            var branch=roads[id];
+            var branchHit=JunctionFinder.Find(mainRoad,branch,j.EndpointSnap).Where(h=>(h.Center-j.Center).Length<=.05)
+                .OrderBy(h=>(h.Center-j.Center).Length).Cast<JunctionCandidate?>().FirstOrDefault();
+            if(branchHit is not { } connection)throw new ArgumentException($"Road '{branch.Name}' must meet the main road at the existing intersection.");
+            double station=Snap(branch,connection.StationB);
+            int omit=End(branch,station)?0:ShortOverrun(branch,station);
+            if(j.MatchBranchElevation&&(End(branch,station)||omit!=0))MatchElevation(branch,station,mainElevation);
+            CheckElevation(mainElevation,branch.Profile.ElevationAt(station));
+            stations.Add(id,station);
+            Add(branch,station,omit);
+        }
+        arms=arms.OrderBy(arm=>Math.Atan2(arm.CenterDirection.Y,arm.CenterDirection.X)).ToList();
         var fittings=new Fillet?[arms.Count];
         var radii=Enumerable.Repeat(j.CurbRadius,arms.Count).ToArray();
         for(int i=0;i<arms.Count;i++)
@@ -97,7 +119,17 @@ public static partial class JunctionBuilder
             }
             var fit=FitReturn(arm,next,radii[i]);fittings[i]=fit;
             double transition=Math.Max(3,radii[i]);
-            Adjust(arm,fit.A+transition);Adjust(next,fit.B+transition);
+            Adjust(arm,fit.A,transition);Adjust(next,fit.B,transition);
+        }
+        if(approachLimits!=null){
+            foreach(var arm in arms.Where(a=>approachLimits.ContainsKey(a.Road.Id))){
+                var limit=approachLimits[arm.Road.Id];
+                double available=arm.Sign<0?arm.CenterStation-limit.Start:limit.End-arm.CenterStation;
+                if(available<arm.MinimumDistance-1e-8)
+                    throw new ArgumentException($"The curb returns on '{arm.Road.Name}' overlap between nearby intersections.");
+                arm.CutDistance=Math.Min(arm.CutDistance,available);
+            }
+            j.DesignNotes.Add("Facing approaches fitted to the neighboring intersection. Curb radii retained.");
         }
         if(arms.Any(arm=>Math.Abs(arm.CutDistance-j.Setback)>0.01))j.DesignNotes.Add($"Approaches fitted automatically: {string.Join(", ",arms.Select(arm=>$"{arm.Road.Name} {(arm.Sign>0?"+":"−")} {arm.CutDistance:F2} m"))}.");
         var allSides=arms.SelectMany(arm=>new[]{arm.Left,arm.Right}).ToList();double thickness=allSides[0].Pavement[0].Thickness;
@@ -105,22 +137,35 @@ public static partial class JunctionBuilder
         string pavementMaterial=Parse(a.Section.Left).Pavement[0].Material;
         if(allSides.SelectMany(s=>s.Pavement).Any(c=>c.Material!=pavementMaterial))j.DesignNotes.Add($"Intersection pavement uses the main road material: {pavementMaterial}. Approach materials are retained outside the junction.");
         var ring=new List<V3>();var returns=new List<ComponentMesh>();
+        var openParkingSides=new HashSet<(Guid Road,bool Left)>();
         for(int i=0;i<arms.Count;i++)
         {
             var arm=arms[i];var next=arms[(i+1)%arms.Count];foreach(var p in arm.CutLine())Append(p);
+            bool throughParking=false;
+            if(fittings[i]==null){
+                bool left=arm.Sign>0;
+                openParkingSides.Add((arm.Road.Id,left));
+                double start=Math.Min(arm.CutStation,next.CutStation),end=Math.Max(arm.CutStation,next.CutStation);
+                if(arm.Road.ParkingZones.Any(z=>z.Left==left&&z.Start-z.Transition<=end&&z.End+z.Transition>=start)){
+                    BuildThroughParkingEdge(arm.Road,left,start,arm.CenterStation,end,i);
+                    throughParking=true;
+                }
+            }
             var path=Return(arm,next,radii[i],fittings[i]);
             var graded=path.Select((p,k)=>p with {Z=GradeRail(path,k,arm,next,
                 station=>arm.Road.Profile.ElevationAt(station)+Site.Heights(arm.Road,arm.Sign>0,arm.Left.Pavement[^1],station).outer,
                 station=>next.Road.Profile.ElevationAt(station)+Site.Heights(next.Road,next.Sign<0,next.Right.Pavement[^1],station).outer)}).ToList();
             path=graded;
-            var gutterEdge=BuildBands(arm,next,path,i);
+            var gutterEdge=throughParking?null:BuildBands(arm,next,path,i);
             foreach(var p in gutterEdge??path.Select(p=>new V3(p.Point.X,p.Point.Y,p.Z)).ToList())Append(p);
         }
         if((ring[0]-ring[^1]).Length<1e-7)ring.RemoveAt(ring.Count-1);
-        var triangles=PolygonTriangulator.Triangulate(ring.Select(p=>p.XY-j.Center).ToList());
+        List<(int A,int B,int C)> triangles;
+        try{triangles=PolygonTriangulator.Triangulate(ring.Select(p=>p.XY-j.Center).ToList());}
+        catch(ArgumentException ex){throw new ArgumentException($"'{j.Name}': {ex.Message}",ex);}
         ImproveGrading(triangles,ring);
         var patch=new ComponentMesh{ComponentId=Id(j.Id,"pavement"),Type=ComponentType.TrafficLane,Thickness=thickness,Component="Intersection pavement",Material=pavementMaterial,PatchTopVertexCount=ring.Count+1,Start=0,End=0};
-        double centerZ=(a.Profile.ElevationAt(hit.StationA)+b.Profile.ElevationAt(hit.StationB))/2;
+        double centerZ=stations.Average(pair=>roads[pair.Key].Profile.ElevationAt(pair.Value));
         patch.Vertices.Add(new(0,0,centerZ));patch.Vertices.AddRange(ring.Select(p=>new V3(p.X-j.Center.X,p.Y-j.Center.Y,p.Z)));
         int n=patch.PatchTopVertexCount;patch.Vertices.AddRange(patch.Vertices.ToArray().Select(p=>p-new V3(0,0,thickness)));
         for(int i=0;i<ring.Count;i++)
@@ -156,24 +201,107 @@ public static partial class JunctionBuilder
         double maximumSlope=patch.Faces.Where(f=>f.A<n&&f.B<n&&f.C<n).Max(f=>{var normal=(patch.Vertices[f.B]-patch.Vertices[f.A]).Cross(patch.Vertices[f.C]-patch.Vertices[f.A]);return Math.Sqrt(normal.X*normal.X+normal.Y*normal.Y)/Math.Abs(normal.Z)*100;});
         if(!double.IsFinite(maximumSlope))throw new ArgumentException("Intersection grading contains a vertical or degenerate pavement face. Adjust the approach geometry.");
         if(maximumSlope>25)j.DesignNotes.Add($"Steep pavement: {maximumSlope:F2}%. Review the longitudinal profiles and cross slopes before applying.");
-        var cuts=new Dictionary<Guid,JunctionCut>();foreach(var road in new[]{a,b})
-        {var station=road.Id==a.Id?hit.StationA:hit.StationB;var used=arms.Where(x=>x.Road.Id==road.Id).ToList();cuts[road.Id]=new(){JunctionId=j.Id,Start=used.FirstOrDefault(x=>x.Sign<0) is { } negative?station-negative.CutDistance:0,End=used.FirstOrDefault(x=>x.Sign>0) is { } positive?station+positive.CutDistance:road.Length};}
-        return new(){Definition=j,Meshes=new[]{patch}.Concat(returns).ToList(),Cuts=cuts,ArmCount=arms.Count,MaximumSurfaceSlopePercent=maximumSlope,EffectiveSetback=arms.Max(arm=>arm.CutDistance),Kind=arms.Count==4?"X crossing":Math.Abs(arms.Where(x=>x.Road.Id==(endA?a.Id:b.Id)).First().CenterDirection.Dot((endA?b:a).Alignment.At(endA?hit.StationB:hit.StationA).Tangent))<0.1?"T branch":"Y branch"};
+        var cuts=new Dictionary<Guid,JunctionCut>();
+        var minimumCuts=new Dictionary<Guid,(double Station,double Start,double End)>();
+        foreach(var (id,station) in stations)
+        {
+            var used=arms.Where(x=>x.Road.Id==id).ToList();
+            var negative=used.FirstOrDefault(x=>x.Sign<0);var positive=used.FirstOrDefault(x=>x.Sign>0);
+            var start=negative!=null?station-negative.CutDistance:0;
+            var end=positive!=null?station+positive.CutDistance:roads[id].Length;
+            cuts[id]=new(){JunctionId=j.Id,Start=start,End=end,CenterStation=station,
+                OpenLeftForParking=openParkingSides.Contains((id,true)),OpenRightForParking=openParkingSides.Contains((id,false))};
+            minimumCuts[id]=(station,
+                j.AutoFitApproaches&&negative!=null?station-negative.MinimumDistance:start,
+                j.AutoFitApproaches&&positive!=null?station+positive.MinimumDistance:end);
+        }
+        string kind=members.Count>2?$"{arms.Count}-arm intersection":arms.Count==4?"X crossing":
+            Math.Abs(arms.First(x=>x.Road.Id==(endA?a.Id:b.Id)).CenterDirection.Dot((endA?b:a).Alignment.At(endA?hit.StationB:hit.StationA).Tangent))<0.1?"T branch":"Y branch";
+        return new(){Definition=j,Meshes=new[]{patch}.Concat(returns).ToList(),Cuts=cuts,MinimumCuts=minimumCuts,ArmCount=arms.Count,MaximumSurfaceSlopePercent=maximumSlope,EffectiveSetback=arms.Max(arm=>arm.CutDistance),Kind=kind};
 
-        void Add(RoadDefinition road,double station)
+        int ShortOverrun(RoadDefinition road,double station)
+        {
+            if(!j.TrimShortBranchOverrun)return 0;
+            double before=station,after=road.Length-station;
+            double threshold=1.5*(j.CurbRadius+Math.Max(Parse(road.Section.Left).Width,Parse(road.Section.Right).Width));
+            if(Math.Min(before,after)>=threshold||Math.Max(before,after)<=threshold)return 0;
+            j.DesignNotes.Add($"T connection: {Math.Min(before,after):F2} m branch overrun is omitted from generated geometry. Its source alignment is retained.");
+            return before<after?-1:1;
+        }
+        void MatchElevation(RoadDefinition road,double station,double elevation)
+        {
+            var point=road.Profile.Points.FirstOrDefault(p=>Math.Abs(p.Station-station)<1e-6);
+            if(point==null){
+                if(road.Profile.Points.Any(p=>p.CurveLength>0&&Math.Abs(p.Station-station)<p.CurveLength/2))
+                    throw new ArgumentException("The branch connection is inside a vertical curve. Adjust that curve or disable automatic elevation matching.");
+                point=new(){Station=station};road.Profile.Points.Add(point);road.Profile.Points.Sort((x,y)=>x.Station.CompareTo(y.Station));
+            }
+            point.Elevation=elevation;road.Profile.Validate(road.Length);
+        }
+        void CheckElevation(double first,double second)
+        {
+            if(Math.Abs(first-second)>j.MaximumElevationDifference+1e-8)
+                throw new ArgumentException("Road elevations differ beyond the intersection tolerance. Adjust their profiles; grade-separated crossings are not joined automatically.");
+        }
+        void Add(RoadDefinition road,double station,int omit=0)
         {
             foreach(int sign in new[]{-1,1})
             {
-                if(road.Id==b.Id&&sign==omitB)continue;
+                if(sign==omit)continue;
                 double available=sign<0?station:road.Length-station;if(available<0.001)continue;
                 available=Math.Min(250,available-0.05);if(available<0.25)throw new ArgumentException($"Road '{road.Name}' has an approach shorter than 0.3 m. Trim its overrun or extend the road.");
                 if(!j.AutoFitApproaches&&available<j.Setback)throw new ArgumentException($"Road '{road.Name}' is too short for the requested setback. Enable automatic fitting or reduce setback.");
                 arms.Add(new(){Road=road,CenterStation=station,CutDistance=Math.Min(j.Setback,available),Available=available,Sign=sign,Left=Parse(sign>0?road.Section.Left:road.Section.Right),Right=Parse(sign>0?road.Section.Right:road.Section.Left)});
             }
         }
-        void Adjust(Arm arm,double distance)
-        {double needed=distance+0.25;if(needed>arm.Available)throw new ArgumentException($"The {j.CurbRadius:F2} m curb radius does not fit on '{arm.Road.Name}'. Reduce the radius or extend that approach.");if(needed>arm.CutDistance){if(!j.AutoFitApproaches)throw new ArgumentException($"Setback is too small for radius {j.CurbRadius:F2} m. Enable automatic approach fitting or increase setback to at least {needed:F2} m.");arm.CutDistance=needed;}}
+        void Adjust(Arm arm,double tangent,double transition)
+        {
+            arm.MinimumDistance=Math.Max(arm.MinimumDistance,tangent+.05);
+            double desired=tangent+transition+.25;
+            if(arm.MinimumDistance>arm.Available)
+                throw new ArgumentException($"The {j.CurbRadius:F2} m curb radius does not fit on '{arm.Road.Name}'. Reduce the radius or extend that approach.");
+            if(!j.AutoFitApproaches&&desired>arm.CutDistance)
+                throw new ArgumentException($"Setback is too small for radius {j.CurbRadius:F2} m. Enable automatic approach fitting or increase setback to at least {desired:F2} m.");
+            arm.CutDistance=Math.Max(arm.CutDistance,Math.Min(desired,arm.Available));
+        }
         void Append(V3 p){if(ring.Count==0||(ring[^1]-p).Length>1e-7)ring.Add(p);}
+        void BuildThroughParkingEdge(RoadDefinition road,bool left,double from,double middle,double to,int index)
+        {
+            var side=Parse(left?road.Section.Left:road.Section.Right);
+            var zones=road.ParkingZones.Where(z=>z.Left==left).ToArray();
+            var roadside=new ParkingRoadside(road,left,side.Width,zones);
+            var samplingRoad=RoadJson.Clone(road);
+            samplingRoad.JunctionCuts.Add(new(){JunctionId=j.Id,Start=from,End=to});
+            var priority=zones.SelectMany(z=>new[]{z.Start,z.Start+z.Transition,z.End-z.Transition,z.End})
+                .Concat(ParkingGeometry.JunctionStations(from,middle,to));
+            var samples=ParkingGeometry.JoinStations(from,to,priority,CorridorBuilder.Stations(samplingRoad));
+            var frames=samples.Select(roadside.At).ToList();
+            double offset=0;
+            var counts=new Dictionary<ComponentType,int>();
+            foreach(var component in side.Bands)
+            {
+                var values=new List<(V3 Near,V3 Far,double Width,double Depth)>();
+                for(int i=0;i<samples.Count;i++){
+                    double station=samples[i];
+                    var frame=frames[i];
+                    var near=frame.Edge+frame.Normal*offset-j.Center;
+                    var far=frame.Edge+frame.Normal*(offset+component.Width)-j.Center;
+                    var heights=Site.Heights(road,left,component,station);
+                    double z=road.Profile.ElevationAt(station)+frame.Rise;
+                    values.Add((new(near.X,near.Y,z+heights.inner),new(far.X,far.Y,z+heights.outer),component.Width,component.Thickness));
+                }
+                int ordinal=counts.GetValueOrDefault(component.Type);
+                counts[component.Type]=ordinal+1;
+                string key=ordinal==0&&component.Type is ComponentType.Curb or ComponentType.Sidewalk?
+                    (component.Type==ComponentType.Curb).ToString():$"{component.Type}/{ordinal}";
+                var mesh=new ComponentMesh{ComponentId=Id(j.Id,$"{index}/{key}"),Type=component.Type,
+                    Component=$"{component.Type} return {index+1}",Material=component.Material,Thickness=component.Thickness,
+                    RequiresFloor=component.Type is ComponentType.Curb or ComponentType.Gutter or ComponentType.Sidewalk};
+                CloseStrip(mesh,values);
+                mesh.RowStations.AddRange(samples);mesh.Start=from;mesh.End=to;
+                returns.Add(mesh);offset+=component.Width;
+            }
+        }
         List<V3>? BuildBands(Arm arm,Arm nextArm,List<EdgePoint> path,int index)
         {
             var left=arm.Left;var right=nextArm.Right;
@@ -189,6 +317,7 @@ public static partial class JunctionBuilder
             int li=0,ri=0;
             var counts=new Dictionary<ComponentType,int>();
             var pendingCurbs=new Dictionary<bool,(ComponentMesh Mesh,SectionComponent Component)>();
+            var continuousCurbBacks=new Dictionary<SectionComponent,List<V3>>();
             (ComponentMesh Mesh,List<(V3 Near,V3 Far,double Width,double Depth)> Samples)? gutterReturn=null;
             List<V3>? pavementEdge=null;
             while(li<l.Count||ri<r.Count)
@@ -208,6 +337,15 @@ public static partial class JunctionBuilder
                 if(kind is ComponentType.Curb or ComponentType.Sidewalk && (first==null||last==null) && fittings[index]!=null){
                     bool fromFirst=first!=null;
                     var sourceBands=fromFirst?l:r;
+                    var owner=fromFirst?arm:nextArm;
+                    int bandIndex=(fromFirst?li:ri)-1;
+                    if(kind==ComponentType.Sidewalk && bandIndex>0 &&
+                        continuousCurbBacks.TryGetValue(sourceBands[bandIndex-1],out var curbBack)){
+                        mesh.Component="Sidewalk rounded end "+(index+1);
+                        RoundedBandEnd(mesh,owner,fromFirst,source,fromFirst?lw:rw,curbBack,j.Center,followCurbBack:true);
+                        returns.Add(mesh);j.DesignNotes.Add($"Return {index+1}: Sidewalk ends at the curb back on the rounded return.");
+                        continue;
+                    }
                     if(kind==ComponentType.Curb && sourceBands.Skip(fromFirst?li:ri).FirstOrDefault()?.Type==ComponentType.Sidewalk){
                         mesh.Component="Curb rounded end "+(index+1);
                         pendingCurbs.Add(fromFirst,(mesh,source));
@@ -216,10 +354,10 @@ public static partial class JunctionBuilder
                     double gutterLeft=l.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
                     double gutterRight=r.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).Sum(c=>c.Width);
                     bool curbAlongBoundary=kind==ComponentType.Sidewalk&&pendingCurbs.ContainsKey(fromFirst);
-                    double GutterHeight(Arm owner,bool isLeft,double station){
-                        var side=isLeft?owner.Left:owner.Right;
+                    double GutterHeight(Arm approach,bool isLeft,double station){
+                        var side=isLeft?approach.Left:approach.Right;
                         var edge=side.Bands.TakeWhile(c=>c.Type is not (ComponentType.Curb or ComponentType.Sidewalk)).LastOrDefault()??side.Pavement[^1];
-                        return owner.Road.Profile.ElevationAt(station)+Site.Heights(owner.Road,owner.Sign>0?isLeft:!isLeft,edge,station).outer;
+                        return approach.Road.Profile.ElevationAt(station)+Site.Heights(approach.Road,approach.Sign>0?isLeft:!isLeft,edge,station).outer;
                     }
                     var cut=path.Select((p,k)=>{
                         double t=p.Blend;t=t*t*(3-2*t);
@@ -230,9 +368,9 @@ public static partial class JunctionBuilder
                     }).ToList();
                     if(first==null)cut.Reverse();
                     mesh.Component=kind+" rounded end "+(index+1);
-                    var contact=RoundedBandEnd(mesh,fromFirst?arm:nextArm,fromFirst,source,fromFirst?lw:rw,cut,j.Center,curbAlongBoundary);
+                    var contact=RoundedBandEnd(mesh,owner,fromFirst,source,fromFirst?lw:rw,cut,j.Center,curbAlongBoundary);
                     if(kind==ComponentType.Sidewalk && pendingCurbs.Remove(fromFirst,out var curb)){
-                        CurbAlongSidewalk(curb.Mesh,curb.Component,fromFirst?arm:nextArm,fromFirst,contact,j.Center);
+                        CurbAlongSidewalk(curb.Mesh,curb.Component,owner,fromFirst,contact,j.Center);
                         if(gutterReturn is {} gutter)
                             pavementEdge=FitGutterToCurb(gutter.Mesh,gutter.Samples,curb.Mesh,curb.Component.ElevationOffset,fromFirst)
                                 .Select(p=>p+new V3(j.Center.X,j.Center.Y,0)).ToList();
@@ -264,6 +402,12 @@ public static partial class JunctionBuilder
                 }
                 CloseStrip(mesh,samples);returns.Add(mesh);
                 if(kind==ComponentType.Gutter)gutterReturn=(mesh,samples);
+                if(kind==ComponentType.Curb&&first!=null&&last!=null&&fittings[index]!=null){
+                    var origin=new V3(j.Center.X,j.Center.Y,0);
+                    var back=samples.Select(s=>s.Far+origin).ToList();
+                    continuousCurbBacks.Add(first,back);
+                    continuousCurbBacks.Add(last,back.AsEnumerable().Reverse().ToList());
+                }
             }
             return pavementEdge;
         }

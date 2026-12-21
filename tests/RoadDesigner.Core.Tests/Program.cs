@@ -34,6 +34,105 @@ Test("Split dash phase and closed paint solids",()=>{
         if(edges.Any(e=>!edges.Contains((e.Item2,e.Item1))))throw new Exception("Open paint mesh");
     }
 });
+Test("Parking generates parallel, perpendicular and angled bays with closed paint and shifted roadside bands",()=>{
+    var road=Road();Site.Insert(road.Section.Left,true);
+    road.ParkingZones=[
+        new(){Start=10,End=40,Left=true},
+        new(){Start=50,End=83,Left=true,Layout=ParkingLayout.Perpendicular,ManeuverWidth=1.5},
+        new(){Start=30,End=90,Layout=ParkingLayout.Angled,ReverseAngle=true}
+    ];
+    var saved=RoadJson.Clone(road);
+    var meshes=CorridorBuilder.Build(saved);
+    foreach(var zone in saved.ParkingZones)
+    {
+        int count=ParkingGeometry.StallCount(saved,zone);
+        var bay=meshes.Single(m=>m.ComponentId==zone.Id&&m.Type==ComponentType.Parking);
+        var paint=meshes.Where(m=>m.ComponentId==zone.Id&&m.Type==ComponentType.Marking).ToList();
+        if(count<4||paint.Count!=count+3)throw new Exception("Incorrect stall count or missing markings");
+        CheckSolid(bay);foreach(var stripe in paint)CheckSolid(stripe);
+        double width=zone.Layout switch{
+            ParkingLayout.Parallel=>zone.StallWidth,
+            ParkingLayout.Perpendicular=>zone.StallLength+zone.ManeuverWidth,
+            _=>zone.StallLength*Math.Sin(zone.Angle*Math.PI/180)
+        };
+        Near(bay.Vertices.Max(p=>Math.Abs(p.Y)),3.5+width);
+    }
+    var gutter=meshes.First(m=>m.Type==ComponentType.Gutter&&m.Start<=25&&m.End>=25);
+    int row=gutter.RowStations.IndexOf(25);
+    Near(gutter.Vertices[row*4].Y,6);
+    var edge=meshes.Single(m=>m.ComponentId==saved.ParkingZones[0].Id&&m.Type==ComponentType.Parking);
+    if(!edge.Vertices.Take(edge.PatchTopVertexCount).Any(p=>(p-gutter.Vertices[row*4]).Length<1e-8))
+        throw new Exception("Parking and gutter do not share a surface edge");
+    saved.JunctionCuts=[new(){JunctionId=Guid.NewGuid(),Start=30,End=45}];
+    Reject(()=>CorridorBuilder.Build(saved));
+});
+Test("Angled parking follows a curved alignment and can omit the stall paint",()=>{
+    var road=Road();
+    road.Alignment.Segments=[new(){Start=new(70,0),End=new(0,70),Center=new(0,0),Sweep=Math.PI/2}];
+    road.Profile.Points[^1].Station=road.Length;
+    var zone=new ParkingZone{Start=10,End=70,Layout=ParkingLayout.Angled,Angle=45,Left=true,MarkStalls=false};
+    road.ParkingZones.Add(zone);
+    var parking=CorridorBuilder.Build(road).Where(m=>m.ComponentId==zone.Id).ToList();
+    if(ParkingGeometry.StallCount(road,zone)<5||parking.Count!=1)throw new Exception("Unexpected curved parking output");
+    var bay=parking.Single();
+    CheckSolid(bay);
+    Near(bay.Vertices.Min(p=>p.XY.Length),70-3.5-zone.StallLength*Math.Sin(Math.PI/4));
+});
+Test("Stall count computes the end station on curved parking frontages",()=>{
+    var road=Road();
+    road.Alignment.Segments=[new(){Start=new(55,0),End=new(0,55),Center=new(0,0),Sweep=Math.PI/2}];
+    road.Profile.Points[^1].Station=road.Length;
+    foreach(var layout in Enum.GetValues<ParkingLayout>()){
+        var zone=new ParkingZone{Start=10,Left=true,Layout=layout,RequestedStalls=7};
+        zone.End=ParkingGeometry.EndForStalls(road,zone,7);
+        road.ParkingZones=[zone];
+        var meshes=CorridorBuilder.Build(road);
+        if(ParkingGeometry.StallCount(road,zone)!=7||meshes.Count(m=>m.Type==ComponentType.Marking)!=10)
+            throw new Exception("The calculated end does not produce the requested stalls");
+    }
+});
+Test("Parking crosses a junction on its uninterrupted side with full-width mitered roadside bands",()=>{
+    var trunk=JunctionRoad(new(-80,0),new(80,0));
+    Site.Insert(trunk.Section.Right,true);
+    var branch=JunctionRoad(new(0,0),new(0,60));
+    var junction=Connect(trunk,branch);junction.CurbRadius=3;junction.Setback=5;
+    var zone=new ParkingZone{Start=58,End=104,Transition=5};
+    trunk.ParkingZones=[zone];
+    var plan=JunctionNetwork.Build([trunk,branch],[junction],[trunk.Id]);
+    var main=plan.Roads.Single(r=>r.Id==trunk.Id);
+    var cut=main.JunctionCuts.Single();
+    if(!cut.OpenRightForParking||cut.OpenLeftForParking||zone.Start>=cut.Start||zone.End<=cut.End)
+        throw new Exception("The junction did not expose its uninterrupted edge");
+    var meshes=CorridorBuilder.Build(main);
+    var returnBands=plan.Junctions.Single().Meshes.Where(m=>m.RequiresFloor).ToList();
+    if(returnBands.Count!=3||!returnBands.All(m=>m.Vertices.All(p=>p.Y<0)))
+        throw new Exception("The through-side gutter, curb and sidewalk were not built as native-floor candidates");
+    foreach(var mesh in returnBands)CheckSolid(mesh);
+    CheckSeams(plan);
+    var gutter=meshes.Single(m=>m.Type==ComponentType.Gutter&&m.RowStations.Contains(60));
+    int row=gutter.RowStations.IndexOf(60);
+    var width=gutter.Vertices[row*4+1].XY-gutter.Vertices[row*4].XY;
+    Near(Math.Abs(width.Dot(new V2(1,-.5).Unit.Left)),.5,1e-5);
+    if(!gutter.RequiresFloor)throw new Exception("The tapered gutter is not a native-floor candidate");
+    zone.Left=true;
+    Reject(()=>JunctionNetwork.Build([trunk,branch],[junction],[trunk.Id]));
+});
+Test("Parking preserves the pavement outline of a curved junction",()=>{
+    var trunk=JunctionRoad(new(50,0),new(0,50));
+    trunk.Alignment.Segments=[new(){Start=new(50,0),End=new(0,50),Center=new(0,0),Sweep=Math.PI/2}];
+    trunk.Profile.Points[^1].Station=trunk.Length;
+    var (point,tangent)=trunk.Alignment.At(30);
+    var branch=JunctionRoad(point,point+tangent.Left*32);
+    var junction=Connect(trunk,branch);
+    junction.Center=point;junction.CurbRadius=3;junction.Setback=5;
+    var original=JunctionNetwork.Build([trunk,branch],[junction],[trunk.Id]).Junctions.Single().Meshes[0];
+    trunk.ParkingZones=[new(){Start=15,End=45}];
+    var network=JunctionNetwork.Build([trunk,branch],[junction],[trunk.Id]);
+    var updated=network.Junctions.Single().Meshes[0];
+    if(!original.Vertices.SequenceEqual(updated.Vertices)||!original.Faces.SequenceEqual(updated.Faces))
+        throw new Exception("Parking changed the approved junction pavement");
+    CheckSeams(network);
+});
 Test("Ground contact clips at terrain boundary and zero depth",()=>{
     var fit=new TerrainContact();
     TerrainTriangle road=new(new(0,0,0),new(4,0,0),new(0,4,0));
@@ -139,6 +238,33 @@ Test("Every road/junction seam vertex coincides in 3D",()=>
     }
 });
 Test("Road with two junctions regenerates as one network",()=>{var a=JunctionRoad(new(0,0),new(400,0));var b=JunctionRoad(new(100,0),new(100,100));var c=JunctionRoad(new(300,0),new(300,100));var j1=Connect(a,b);j1.Center=new(100,0);var j2=Connect(a,c);j2.Center=new(300,0);var network=JunctionNetwork.Build([a,b,c],[j1,j2],[b.Id]);if(network.Roads.Count!=3||network.Junctions.Count!=2||network.Roads.Single(r=>r.Id==a.Id).JunctionCuts.Count!=2)throw new Exception("Network propagation failed");});
+foreach(var (distance,expectedGap) in new[]{(14.5,.1),(9.15,0d)})
+Test($"Nearby junctions {distance} m apart fit facing approaches",()=>{
+    var trunk=JunctionRoad(new(-50,0),new(60,0));
+    var first=JunctionRoad(new(0,0),new(0,60));
+    var second=JunctionRoad(new(distance,0),new(distance,60));
+    foreach(var road in new[]{trunk,first,second})
+    foreach(var side in new[]{road.Section.Left,road.Section.Right})
+        side.RemoveAll(c=>c.Type==ComponentType.Sidewalk);
+    trunk.Profile.Points[^1].Elevation=10.6;
+    var a=Connect(trunk,first);a.Name="First";a.CurbRadius=1;a.Setback=3;
+    var b=Connect(trunk,second);b.Name="Second";b.Center=new(distance,0);b.CurbRadius=1;b.Setback=3;
+    var network=JunctionNetwork.Build([trunk,first,second],[b,a],[trunk.Id]);
+    var roadCuts=network.Roads.Single(r=>r.Id==trunk.Id).JunctionCuts.OrderBy(c=>c.Start).ToArray();
+    Near(roadCuts[1].Start-roadCuts[0].End,expectedGap);
+    var previous=network.Junctions.Single(p=>p.Definition.Id==a.Id);
+    var next=network.Junctions.Single(p=>p.Definition.Id==b.Id);
+    if(!network.Junctions.All(p=>p.Definition.CurbRadius==1&&p.Definition.Setback==3))
+        throw new Exception("Fitted approaches changed the saved design settings");
+    foreach(var mesh in network.Junctions.SelectMany(p=>p.Meshes))CheckSolid(mesh);
+    if(expectedGap==0){
+        var left=previous.Meshes.SelectMany(m=>m.Vertices).Where(p=>Math.Abs(p.X+previous.Definition.Center.X-(roadCuts[0].End-50))<1e-7).ToList();
+        var right=next.Meshes.SelectMany(m=>m.Vertices).Where(p=>Math.Abs(p.X+next.Definition.Center.X-(roadCuts[1].Start-50))<1e-7)
+            .Select(p=>p+new V3(distance,0,0)).ToList();
+        if(left.Count<6||left.Any(p=>!right.Any(q=>(p-q).Length<1e-7))||right.Any(p=>!left.Any(q=>(p-q).Length<1e-7)))
+            throw new Exception("The common junction section has a seam gap");
+    }
+});
 Test("Duplicate overlapping junction zones rejected",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));Reject(()=>JunctionNetwork.Build([a,b],[Connect(a,b),Connect(a,b)],[a.Id]));});
 Test("Different legacy terrain links permit intersections",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.TerrainUniqueId="another terrain";JunctionBuilder.Build(Connect(a,b),a,b);});
 Test("Road arc intersections are analytic",()=>{var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Alignment.Segments=[new(){Start=new(50,0),End=new(0,50),Center=new(0,0),Sweep=Math.PI/2}];b.Profile.Points[^1].Station=b.Length;var hits=JunctionFinder.Find(a,b);if(!hits.Any(h=>Math.Abs(h.Center.X-50)<1e-7))throw new Exception("Arc endpoint crossing missed");});
@@ -188,6 +314,31 @@ Test("Curved mixed widths and missing curb/trotuar",()=>
     var a=JunctionRoad(new(0,0),new(40,0));a.Alignment.Segments=[new(){Start=new(0,0),End=new(40,0),Center=new(20,0),Sweep=-Math.PI}];a.Profile.Points[^1].Station=a.Length;var hit=a.Alignment.At(25.102).Point;var d=new V2(1,1).Unit;var b=JunctionRoad(hit-d*8,hit+d*60);b.Section=TypicalSection.Preset("Rural Road");var j=Connect(a,b);j.Center=hit;j.CurbRadius=3;j.Setback=5;
     var network=JunctionNetwork.Build([a,b],[j],[a.Id]);foreach(var mesh in network.Junctions.Single().Meshes)CheckSolid(mesh);CheckSeams(network);if(!network.Junctions.Single().Definition.DesignNotes.Any(n=>n.Contains("rounded return")))throw new Exception("Transition not reported");
 });
+Test("Additional branches share one patch and preserve a separate junction",()=>{
+    var trunk=JunctionRoad(new(-120,0),new(180,0));
+    var north=JunctionRoad(new(0,0),new(0,100));
+    var southwest=JunctionRoad(new(-50,-86.6),new(0,0));
+    var southeast=JunctionRoad(new(0,0),new(50,-86.6));
+    var neighbor=JunctionRoad(new(75,0),new(75,100));
+    southwest.Profile.Points[^1].Elevation=10.4;
+    var original=Connect(trunk,north);original.Setback=5;
+    var separate=Connect(trunk,neighbor);separate.Center=new(75,0);separate.Setback=5;
+    var second=JunctionNetwork.AttachBranch(Connect(trunk,southwest),[original,separate]);
+    var third=JunctionNetwork.AttachBranch(Connect(north,southeast),[second,separate]);
+    var saved=RoadJson.Read<JunctionDefinition>(RoadJson.Write(third));
+    var plan=JunctionNetwork.Build([trunk,north,southwest,southeast,neighbor],[saved,separate],[southeast.Id]);
+    var combined=plan.Junctions.Single(j=>j.Definition.Id==original.Id);
+    if(saved.Version!=JunctionDefinition.MultiRoadVersion||combined.ArmCount!=5||combined.Cuts.Count!=4||plan.Junctions.Count!=2||
+        combined.Meshes.Count(m=>m.Type==ComponentType.TrafficLane)!=1)
+        throw new Exception("Branches were not combined into one junction");
+    if(plan.Roads.Single(r=>r.Id==trunk.Id).JunctionCuts.Count!=2)
+        throw new Exception("The separate junction lost its cut");
+    Near(plan.Roads.Single(r=>r.Id==southwest.Id).Profile.Points[^1].Elevation,10);
+    foreach(var mesh in combined.Meshes)CheckSolid(mesh);
+    CheckSeams(new(){Roads=plan.Roads.Where(r=>combined.Cuts.ContainsKey(r.Id)).Select(r=>{
+        var copy=RoadJson.Clone(r);copy.JunctionCuts.RemoveAll(c=>c.JunctionId!=original.Id);return copy;
+    }).ToList(),Junctions=[combined]});
+});
 Test("Return thickness interpolates between different sidewalk sections",()=>
 {
     var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));foreach(var c in b.Section.Left.Concat(b.Section.Right).Where(c=>c.Type==ComponentType.Sidewalk)){c.Thickness=0.22;c.Width=2;}
@@ -226,17 +377,37 @@ Test("Unified slab plan has no centerline wall or edge",()=>
 {
     var mesh=CorridorBuilder.Build(Road())[0];if(mesh.Faces.Any(f=>new[]{mesh.Vertices[f.A],mesh.Vertices[f.B],mesh.Vertices[f.C]}.All(p=>Math.Abs(p.Y)<1e-8)))throw new Exception("Internal vertical center wall retained");if(PlanOutline.FromMesh(mesh).Any(e=>Math.Abs(e.Start.Y)<1e-8&&Math.Abs(e.End.Y)<1e-8))throw new Exception("Axis edge remains in plan");
 });
-Test("Missing branch sidewalk terminates at the crossing road",()=>
+Test("Missing branch sidewalk terminates at the back of the continuous curb",()=>
 {
-    var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));b.Section.Left.RemoveAll(c=>c.Type==ComponentType.Sidewalk);b.Section.Right.RemoveAll(c=>c.Type==ComponentType.Sidewalk);var j=Connect(a,b);j.CurbRadius=3;j.Setback=5;var network=JunctionNetwork.Build([a,b],[j],[a.Id]);var plan=network.Junctions.Single();CheckSeams(network);
+    var a=JunctionRoad(new(-100,0),new(100,0));var b=JunctionRoad(new(0,0),new(0,100));
+    foreach(var side in new[]{a.Section.Left,a.Section.Right,b.Section.Left,b.Section.Right})Site.Insert(side,true);
+    foreach(var side in new[]{b.Section.Left,b.Section.Right}){
+        side.RemoveAll(c=>c.Type==ComponentType.Sidewalk);
+        side.Single(c=>c.Type==ComponentType.Curb).Width=.25;
+        side.Single(c=>c.Type==ComponentType.Gutter).Width=.35;
+    }
+    b.Profile.Points[^1].Elevation=12;
+    var j=Connect(a,b);j.CurbRadius=3;j.Setback=5;
+    var network=JunctionNetwork.Build([a,b],[j],[a.Id]);var plan=network.Junctions.Single();CheckSeams(network);
     var caps=plan.Meshes.Where(m=>m.Type==ComponentType.Sidewalk && m.Vertices.All(p=>p.Y>0)).ToList();
     if(caps.Count!=2)throw new Exception("Expected one full-width cap on each side of the branch");
     foreach(var cap in caps){
         CheckSolid(cap);
         var top=cap.Vertices.Take(cap.PatchTopVertexCount).ToList();
-        var onArc=top.Where(p=>Math.Abs((p.XY-new V2(Math.Sign(p.X)*6.5,6.5)).Length-3)<1e-6).ToList();
-        if(onArc.Count<4)throw new Exception("Cap must contain the sampled radius");
-        Near(top.Max(p=>p.Y),5.15);Near(top.Min(p=>p.Y),3.65);
+        double side=Math.Sign(top[0].X);
+        var curb=plan.Meshes.Single(m=>m.Type==ComponentType.Curb&&m.Vertices.All(p=>side*p.X>0&&p.Y>0));
+        var back=curb.Vertices.Take(curb.PatchTopVertexCount).Where((_,i)=>i%2==1).ToList();
+        if(back[0].Y>back[^1].Y)back.Reverse();
+        Near(top.Min(p=>p.Y),4.15);Near(top.Max(p=>p.Y),5.65);
+        var contact=back.TakeWhile(p=>p.Y<5.65-1e-7).ToList();
+        int end=contact.Count;
+        if(end<4||end==back.Count)throw new Exception("Missing curb back samples along the return");
+        var last=back[end-1];var next=back[end];
+        contact.Add(last+(next-last)*((5.65-last.Y)/(next.Y-last.Y)));
+        int start=top.FindIndex(p=>(p-contact[0]).Length<1e-7);
+        if(start<0||!new[]{1,-1}.Any(direction=>contact.Select((p,i)=>
+            (p-top[(start+direction*i+top.Count)%top.Count]).Length<1e-7).All(matches=>matches)))
+            throw new Exception("Sidewalk boundary does not follow the curb back in plan and elevation");
     }
     if(!plan.Definition.DesignNotes.Any(n=>n.Contains("rounded return")))throw new Exception("Contact behavior not reported");
 });

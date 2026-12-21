@@ -12,7 +12,7 @@ Ordered outer bands including gutters and planting strips follow the return. Ban
 
 Straight and circular horizontal approaches are now supported through the junction. Tangent curb-return centres are solved against the actual offset alignment curves; cut planes use each road's actual tangent. The pavement uses a centre fan where visible, or a constrained polygon triangulation for a concave curved outline. Native Floor split lines follow that triangulation. Very tight curves or impossible tangent radii still fail visibly.
 
-**Automatically fit approach distances to radius** is enabled by default. A requested distance such as 3 m is enlarged only where required for a 6 m return radius, while available road lengths are respected. The actual per-arm distances are displayed in the status. Disable it to require the exact requested distance; an impossible combination then keeps Apply disabled.
+**Automatically fit approach distances** is enabled by default. The plug-in fits each approach around the return and within the available road length. Nearby intersections can shorten the facing approaches while preserving the fitted curb radii. When there is insufficient room for the preferred connecting segment, the two intersections can meet at the same road cross section. The status shows the actual distances and any shared section. Disable automatic fitting to require the exact requested distance.
 
 **Treat a short branch overrun as a T connection** is enabled by default. If the second road extends only a short distance through the trunk before ending, that short tail can be excluded from generated geometry. The source alignment and stationing are retained, and the omitted length is reported. Disable this option for an intentional four-arm crossing.
 
@@ -58,7 +58,7 @@ Choose the saved intersection → **Remove connection**. After confirmation, its
 - Curbs and sidewalks follow the return edge with matching approach widths, rises, slopes and thicknesses. Width/height can blend between the two connected sides. Where both sides omit a component, it is omitted. Mixed curb/sidewalk presence is rejected until transition sections are implemented.
 - EditableFloors mode generates the central pavement and sidewalk returns as native shape-edited Floors, with radial/surface split lines matching the design triangulation. Curbs remain closed DirectShapes. DirectShape mode generates all components as closed DirectShapes. Native top surfaces use the existing 3 mm sampled deviation check.
 - Intersection definitions have their own versioned Extensible Storage schema, stable UUID, road references, anchor/stations, design settings and generated ownership/signatures. Road definitions retain the intersection trim ranges. Missing references/schema versions fail visibly.
-- Applying a changed road propagates through all connected junctions. Close/overlapping junction trim envelopes are rejected. Existing ground is preserved. Only generated components owned by the affected roads/junctions are replaced; unrelated roads/elements remain outside the replacement set.
+- Applying a changed road propagates through all connected junctions. Junctions can share a cross section. The network rejects intersections whose pavement or roadside components still overlap in plan after fitting. Existing ground is preserved. Generation replaces the components owned by the affected roads and junctions.
 
 ## Current limits
 

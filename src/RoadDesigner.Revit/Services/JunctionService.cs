@@ -9,14 +9,30 @@ namespace RoadDesigner.Revit.Services;
 public static class JunctionService
 {
     public static JunctionNetworkPlan Preview(IEnumerable<RoadDefinition> roads,IEnumerable<JunctionDefinition> junctions,JunctionDefinition replacement)
-    {var definitions=junctions.Where(j=>j.Id!=replacement.Id).Append(replacement);return JunctionNetwork.Build(roads,definitions,[replacement.RoadAId,replacement.RoadBId]);}
+    {
+        var saved=junctions.ToList();
+        replacement=JunctionNetwork.AttachBranch(replacement,saved);
+        var definitions=saved.Where(j=>j.Id!=replacement.Id).Append(replacement);
+        return JunctionNetwork.Build(roads,definitions,replacement.ConnectedRoadIds());
+    }
     public static void Apply(Document doc,JunctionDefinition? replacement=null,RoadDefinition? editedRoad=null,Guid? deleteId=null,ManualEditResolution resolution=ManualEditResolution.RequireChoice)
     {
         var roads=RoadStore.All(doc).Select(x=>x.Road).ToList();var junctions=JunctionStore.All(doc).Select(x=>x.Definition).ToList();var removed=junctions.SingleOrDefault(j=>j.Id==deleteId);
         if(editedRoad!=null){roads.RemoveAll(r=>r.Id==editedRoad.Id);roads.Add(RoadJson.Clone(editedRoad));}
-        if(replacement!=null){var previous=junctions.SingleOrDefault(j=>j.Id==replacement.Id);if(previous!=null&&!new HashSet<Guid>{previous.RoadAId,previous.RoadBId}.SetEquals(new[]{replacement.RoadAId,replacement.RoadBId}))throw new InvalidOperationException("Create a new intersection to connect different roads; existing connections cannot be reassigned.");var copy=RoadJson.Clone(replacement);if(previous!=null)copy.GeneratedState=RoadJson.Clone(previous.GeneratedState);junctions.RemoveAll(j=>j.Id==replacement.Id);junctions.Add(copy);}
+        if(replacement!=null){
+            replacement=JunctionNetwork.AttachBranch(replacement,junctions);
+            var previous=junctions.SingleOrDefault(j=>j.Id==replacement.Id);
+            if(previous!=null&&!new HashSet<Guid>{previous.RoadAId,previous.RoadBId}.SetEquals(new[]{replacement.RoadAId,replacement.RoadBId}))
+                throw new InvalidOperationException("Create a new intersection to connect different roads; existing connections cannot be reassigned.");
+            var copy=RoadJson.Clone(replacement);
+            if(previous!=null){
+                copy.GeneratedState=RoadJson.Clone(previous.GeneratedState);
+                copy.AdditionalRoadIds=previous.AdditionalRoadIds.Union(copy.AdditionalRoadIds).ToList();
+            }
+            junctions.RemoveAll(j=>j.Id==replacement.Id);junctions.Add(copy);
+        }
         if(deleteId!=null){if(removed==null)throw new InvalidOperationException("Intersection no longer exists.");junctions.RemoveAll(j=>j.Id==deleteId);foreach(var r in roads)r.JunctionCuts.RemoveAll(c=>c.JunctionId==deleteId);}
-        var seeds=replacement!=null?new[]{replacement.RoadAId,replacement.RoadBId}:removed!=null?new[]{removed.RoadAId,removed.RoadBId}:editedRoad!=null?new[]{editedRoad.Id}:throw new ArgumentException("No intersection or road was requested.");
+        var seeds=(replacement??removed)?.ConnectedRoadIds()??(editedRoad!=null?[editedRoad.Id]:throw new ArgumentException("No intersection or road was requested."));
         var plan=JunctionNetwork.Build(roads,junctions,seeds);
         if(replacement?.OutputMode is { } requested)foreach(var road in plan.Roads)road.GeometryMode=requested;
         foreach(var junction in plan.Junctions)junction.Definition.GeneratedState.GeometryMode=plan.Roads.Single(r=>r.Id==junction.Definition.RoadAId).GeometryMode;

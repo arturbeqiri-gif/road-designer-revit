@@ -16,6 +16,7 @@ public sealed class SamplingSettings
 }
 public sealed class RoadDefinition
 {
+    public const int ParkingSchemaVersion = 2;
     public int SchemaVersion { get; set; } = 1;
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Road 01";
@@ -25,6 +26,7 @@ public sealed class RoadDefinition
     public HorizontalAlignment Alignment { get; set; } = new();
     public DesignProfile Profile { get; set; } = new();
     public List<Corridor.Marking> Markings {get;set;}=[];
+    public List<Corridor.ParkingZone> ParkingZones { get; set; } = [];
     public double Spacing { get; set; } = 10;
     public List<LocalSection> Controls { get; set; } = [];
     public TypicalSection Section { get; set; } = TypicalSection.Preset("Urban Road");
@@ -50,15 +52,24 @@ public sealed class RoadDefinition
         Enumerable.Range(0, 201).Select(i => Profile.ElevationAt(Length * i / 200)));
     public void Validate()
     {
-        if (SchemaVersion != 1) throw new ArgumentException($"Unsupported road schema {SchemaVersion}; data was not changed.");
+        if (SchemaVersion is not (1 or ParkingSchemaVersion)) throw new ArgumentException($"Unsupported road schema {SchemaVersion}; data was not changed.");
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name)) throw new ArgumentException("Road ID and name are required.");
         Metric.RequireFinite(StartingStation, Origin.X, Origin.Y, Origin.Z, Sampling.Interval, Sampling.CurveInterval, Sampling.ChordTolerance, Sampling.ChunkLength);
         if (Sampling.Interval < 0.1 || Sampling.CurveInterval < 0.1 || Sampling.ChordTolerance < 0.001 || Sampling.ChunkLength < 1)
             throw new ArgumentException("Sampling intervals ≥ 0.1 m, chord tolerance ≥ 0.001 m and chunk length ≥ 1 m are required.");
         Alignment.Validate(); Profile.Validate(Length); Section.Validate(); Site.Validate(this);
         foreach(var line in Markings)line.Validate(this);
+        Corridor.ParkingZone.Validate(this);
         var cuts=JunctionCuts.OrderBy(c=>c.Start).ToList();
-        for(int i=0;i<cuts.Count;i++){var c=cuts[i];Metric.RequireFinite(c.Start,c.End);if(c.JunctionId==Guid.Empty||c.Start<0||c.End>Length+1e-6||c.End-c.Start<0.01)throw new ArgumentException("Invalid intersection trim range.");if(i>0&&c.Start<cuts[i-1].End+0.01)throw new ArgumentException("Intersection approach zones overlap. Reduce setbacks or move the intersections farther apart.");}
+        for(int i=0;i<cuts.Count;i++){
+            var c=cuts[i];Metric.RequireFinite(c.Start,c.End);
+            if(c.JunctionId==Guid.Empty||c.Start<0||c.End>Length+1e-6||c.End-c.Start<0.01)
+                throw new ArgumentException("Invalid intersection trim range.");
+            if(i==0)continue;
+            double gap=c.Start-cuts[i-1].End;
+            if(gap< -1e-8||(gap>1e-8&&gap<.01-1e-8))
+                throw new ArgumentException("Intersection cuts must share a boundary or leave room for a connecting road segment.");
+        }
     }
 }
 public sealed class JunctionCut
@@ -66,6 +77,9 @@ public sealed class JunctionCut
     public Guid JunctionId { get; set; }
     public double Start { get; set; }
     public double End { get; set; }
+    public double? CenterStation { get; set; }
+    public bool OpenLeftForParking { get; set; }
+    public bool OpenRightForParking { get; set; }
 }
 // Numeric values remain compatible with previously saved project definitions.
 public enum GeometryMode { DirectShape, EditableFloors }
@@ -76,6 +90,7 @@ public sealed class GeneratedComponent
     public string Name { get; set; } = "";
     public string GeometrySignature { get; set; } = "";
     public bool IsFloor { get; set; }
+    public bool MustRemainFloor { get; set; }
     public List<Guid> SourceComponentIds { get; set; } = [];
     public List<string> OwnedDependentUniqueIds { get; set; } = [];
 }

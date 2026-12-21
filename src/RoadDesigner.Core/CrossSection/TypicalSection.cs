@@ -1,6 +1,6 @@
 namespace RoadDesigner.Core.CrossSection;
 
-public enum ComponentType { TrafficLane, Shoulder, Sidewalk, Curb, Gutter, GreenStrip, Marking }
+public enum ComponentType { TrafficLane, Shoulder, Sidewalk, Curb, Gutter, GreenStrip, Marking, Parking }
 public sealed class SectionComponent
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -32,6 +32,7 @@ public sealed class TypicalSection
         foreach (var c in Left.Concat(Right))
         {
             if(c.Type==ComponentType.Marking)throw new ArgumentException("Use the markings editor.");
+            if(c.Type==ComponentType.Parking)throw new ArgumentException("Use the parking editor.");
             Geometry.Metric.RequireFinite(c.Width, c.SlopePercent, c.Thickness, c.ElevationOffset);
             if (c.Width < 0.05 || c.Thickness < 0.01 || Math.Abs(c.SlopePercent) > 25 || Math.Abs(c.ElevationOffset) > 2)
                 throw new ArgumentException("Components require width ≥ 0.05 m, thickness ≥ 0.01 m, slope within ±25%, and offset within ±2 m.");

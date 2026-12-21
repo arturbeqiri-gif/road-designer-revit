@@ -31,7 +31,7 @@ public static class JunctionController
             }
             if(window.DeleteId is { } delete)
             {
-                if(TaskDialog.Show("Remove intersection","Remove this connection and regenerate the connected roads without its trim?",TaskDialogCommonButtons.Yes|TaskDialogCommonButtons.No)!=TaskDialogResult.Yes)continue;
+                if(TaskDialog.Show("Remove intersection","Remove this intersection for all of its roads and regenerate them without its trim?",TaskDialogCommonButtons.Yes|TaskDialogCommonButtons.No)!=TaskDialogResult.Yes)continue;
                 Run(()=>JunctionService.Apply(doc,deleteId:delete),()=>JunctionService.Apply(doc,deleteId:delete,resolution:ManualEditResolution.Overwrite));continue;
             }
             if(window.ResultDefinition is { } result)

@@ -37,6 +37,7 @@ public sealed class RoadEditor:Window
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     readonly SectionLibrary library=new();
     readonly ComboBox presets=new(){MinWidth=200,Margin=new(5),DisplayMemberPath="Name"};
+    readonly ParkingPanel? parking;
     List<ProfileRow> rows=[];
     bool closed;
 
@@ -55,9 +56,10 @@ public sealed class RoadEditor:Window
         var saved=roads.Where(r=>r.Id!=road.Id).Append(road).ToDictionary(r=>r.Id);
         var patches=new List<(Guid,V2,List<ComponentMesh>)>();
         foreach(var j in preview.Plan.Junctions){
-            if(!saved.TryGetValue(j.RoadAId,out var a)||!saved.TryGetValue(j.RoadBId,out var b))continue;
+            var ids=j.ConnectedRoadIds();
+            if(!ids.All(saved.ContainsKey))continue;
             // A draft can invalidate a saved fit. Keep the stored intersection selectable for removal.
-            try{var patch=JunctionBuilder.Build(j,RoadJson.Clone(a),RoadJson.Clone(b));patches.Add((j.Id,patch.Definition.Center,patch.Meshes));}
+            try{var patch=JunctionBuilder.Build(j,ids.ToDictionary(id=>id,id=>RoadJson.Clone(saved[id])));patches.Add((j.Id,patch.Definition.Center,patch.Meshes));}
             catch(ArgumentException){}
         }
         preview.Plan.Patches=patches;
@@ -70,7 +72,17 @@ public sealed class RoadEditor:Window
             alignment.Children.Add(new TextBlock{Text="Geometry output",Margin=new(5)});var mode=new ComboBox{ItemsSource=Enum.GetValues<GeometryMode>(),Width=300,Margin=new(5),HorizontalAlignment=HorizontalAlignment.Left};mode.SetBinding(ComboBox.SelectedItemProperty,new Binding("Road.GeometryMode"){Mode=BindingMode.TwoWay});alignment.Children.Add(mode);
             alignment.Children.Add(new TextBlock{Text="EditableFloors: native slabs for the road, curbs and sidewalks. Difficult spans may use multiple Floors. Markings are separate solids. DirectShape: closed solids with clean plan outlines. Mode changes apply only when you press Apply to Revit.",Margin=new(5),TextWrapping=TextWrapping.Wrap});
             Button(alignment,"Draw / pick a replacement alignment",()=>{if(!CommitEdits())return;ReplaceAlignment=true;DialogResult=true;});
-            Button(alignment,"Reverse alignment and profile",()=>Change(()=>{var r=Model.Road;foreach(var p in r.Controls){p.Station=r.Length-p.Station;p.Left=!p.Left;(p.Before,p.After)=(p.After,p.Before);}foreach(var line in r.Markings){line.Phase=line.Dash-line.Phase-(line.End-line.Start);(line.Start,line.End)=(r.Length-line.End,r.Length-line.Start);line.Offset=-line.Offset;}r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);}));
+            Button(alignment,"Reverse alignment and profile",()=>Change(()=>{
+                var r=Model.Road;
+                foreach(var p in r.Controls){p.Station=r.Length-p.Station;p.Left=!p.Left;(p.Before,p.After)=(p.After,p.Before);}
+                foreach(var line in r.Markings){line.Phase=line.Dash-line.Phase-(line.End-line.Start);(line.Start,line.End)=(r.Length-line.End,r.Length-line.Start);line.Offset=-line.Offset;}
+                foreach(var zone in r.ParkingZones){
+                    (zone.Start,zone.End)=(r.Length-zone.End,r.Length-zone.Start);
+                    zone.Left=!zone.Left;zone.ReverseAngle=!zone.ReverseAngle;
+                }
+                r.Alignment.Reverse();foreach(var p in r.Profile.Points)p.Station=r.Length-p.Station;r.Profile.Points.Reverse();
+                foreach(var p in r.Ground)p.Station=r.Length-p.Station;r.Ground.Reverse();(r.Section.Left,r.Section.Right)=(r.Section.Right,r.Section.Left);
+            }));
             Button(alignment,"Allow regeneration of protected components",()=>Change(()=>Model.Road.PreservedComponentIds.Clear()));
             tabs.Items.Add(new TabItem{Header="Alignment & output",Content=alignment});
             var pp=new DockPanel();var bar=new WrapPanel();DockPanel.SetDock(bar,Dock.Top);pp.Children.Add(bar);
@@ -99,6 +111,8 @@ public sealed class RoadEditor:Window
         DockPanel.SetDock(section,Dock.Top);sp.Children.Add(section);var grids=new System.Windows.Controls.Grid();grids.ColumnDefinitions.Add(new());grids.ColumnDefinitions.Add(new());sp.Children.Add(grids);AddSectionGrid(grids,left,true);AddSectionGrid(grids,right,false);tabs.Items.Add(new TabItem{Header="Section library & editor",Content=sp});
         if(!libraryOnly)
         {
+            parking=new ParkingPanel(Model,roads,junctions??[]);
+            var parkingTab=new TabItem{Header="Parking",Content=parking};
             var work=new DockPanel();
             var selection=new WrapPanel{Visibility=Visibility.Collapsed};
             DockPanel.SetDock(selection,Dock.Top);work.Children.Add(selection);
@@ -121,6 +135,7 @@ public sealed class RoadEditor:Window
             var spacing=new TextBox{Width=60,Margin=new(4)};
             spacing.SetBinding(TextBox.TextProperty,Bind("Road.Spacing"));bar.Children.Add(spacing);
             Button(bar,"Refresh stations",()=>Change(()=>{}));
+            Button(bar,"Parking",()=>{if(CommitEdits())tabs.SelectedItem=parkingTab;});
             bar.Children.Add(stations);
             preview.StationPicked+=(id,d)=>{
                 if(!CommitEdits())return;
@@ -177,8 +192,12 @@ public sealed class RoadEditor:Window
                 lines.Columns.Add(new DataGridTextColumn{Header=key,Binding=Bind(key)});
             Hook(lines);paint.Children.Add(lines);
             tabs.Items.Add(new TabItem{Header="Markings",Content=paint});
+            tabs.Items.Add(parkingTab);
+            tabs.SelectionChanged+=(_,e)=>{
+                if(ReferenceEquals(e.Source,tabs)&&tabs.SelectedItem==parkingTab)parking.Open();
+            };
         }
-        tabs.SelectedIndex=libraryOnly?0:tab=="Section"?2:tab=="Alignment"?0:tab=="Preview"?3:1;
+        tabs.SelectedIndex=libraryOnly?0:tab=="Section"?2:tab=="Alignment"?0:tab=="Preview"?3:tab=="Parking"?5:1;
         timer.Tick+=(_,_)=>{timer.Stop();if(!closed)Safe(UpdateVisuals);};
         Closed+=(_,_)=>{closed=true;timer.Stop();};
         BindAll();Safe(LoadPresets);UpdateVisuals();
@@ -196,7 +215,7 @@ public sealed class RoadEditor:Window
         Button(bar,"+ Green after curb",()=>Change(()=>Site.Insert(Components(),false)));
         Button(bar,"+ Green after walk",()=>Change(()=>Site.Insert(Components(),false,true)));
         foreach(int delta in new[]{-1,1})Button(bar,delta<0?"Move in":"Move out",()=>Change(()=>{if(grid.SelectedItem is not SectionComponent c)return;var list=Components();int i=list.IndexOf(c),n=i+delta;if(n>=0&&n<list.Count){list.RemoveAt(i);list.Insert(n,c);}}));
-        grid.Columns.Add(new DataGridComboBoxColumn{Header="Component",ItemsSource=Enum.GetValues<ComponentType>().Where(t=>t!=ComponentType.Marking),SelectedItemBinding=Bind("Type")});
+        grid.Columns.Add(new DataGridComboBoxColumn{Header="Component",ItemsSource=Enum.GetValues<ComponentType>().Where(t=>t is not (ComponentType.Marking or ComponentType.Parking)),SelectedItemBinding=Bind("Type")});
         foreach(var (h,p) in new[]{("Width m","Width"),("Slope %","SlopePercent"),("Rise m","ElevationOffset"),("Thickness m","Thickness"),("Material","Material")})grid.Columns.Add(new DataGridTextColumn{Header=h,Binding=Bind(p)});
         Hook(grid);panel.Children.Add(grid);
     }
@@ -236,7 +255,11 @@ public sealed class RoadEditor:Window
         if(length==null)return;var candidate=RoadJson.Clone(Model.Road.Profile);candidate.Points[Model.Road.Profile.Points.IndexOf(p)].CurveLength=length.Value;candidate.Validate(Model.Road.Length);
         Model.Checkpoint();p.CurveLength=length.Value;QueueVisuals();
     });
-    void Finish(bool generate)=>Safe(()=>{if(!CommitEdits())return;Model.Road.Validate();Generate=generate;DialogResult=true;});
+    void Finish(bool generate)=>Safe(()=>{
+        if(!CommitEdits())return;
+        if(parking!=null&&!parking.CommitPending()){status.Text=parking.Message;return;}
+        Model.Road.Validate();Generate=generate;DialogResult=true;
+    });
     static bool HasErrors(DependencyObject root){if(Validation.GetHasError(root))return true;for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)if(HasErrors(VisualTreeHelper.GetChild(root,i)))return true;return false;}
     void Safe(Action action){try{action();}catch(Exception ex){status.Text=ex.Message;}}
     static void Field(Panel panel,string label,string path){panel.Children.Add(new TextBlock{Text=label,Margin=new(5)});var text=new TextBox{Width=300,Margin=new(5),HorizontalAlignment=HorizontalAlignment.Left};text.SetBinding(TextBox.TextProperty,Bind(path));panel.Children.Add(text);}

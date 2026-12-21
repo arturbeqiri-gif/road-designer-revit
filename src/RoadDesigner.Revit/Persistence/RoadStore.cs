@@ -22,7 +22,8 @@ public static class RoadStore
         {
             var e=d.GetEntity(Schema);if(!e.IsValid())continue;
             var road=RoadJson.Read<RoadDefinition>(e.Get<string>("Json"));
-            if(road.SchemaVersion!=1)throw new InvalidOperationException($"Road '{road.Name}' uses unsupported schema {road.SchemaVersion}.");
+            if(road.SchemaVersion is not (1 or RoadDefinition.ParkingSchemaVersion))
+                throw new InvalidOperationException($"Road '{road.Name}' uses unsupported schema {road.SchemaVersion}.");
             result.Add((d,road));
         }
         return result;
@@ -30,6 +31,7 @@ public static class RoadStore
     public static void Save(Document doc,RoadDefinition road)
     {
         var storage=All(doc).FirstOrDefault(x=>x.Road.Id==road.Id).Storage??DataStorage.Create(doc);
+        if(road.ParkingZones.Count>0)road.SchemaVersion=RoadDefinition.ParkingSchemaVersion;
         var e=new Entity(Schema);e.Set("Json",RoadJson.Write(road));storage.SetEntity(e);
     }
     public static List<ElementId> Owned(Document doc,RoadDefinition road)

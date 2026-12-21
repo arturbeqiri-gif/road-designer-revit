@@ -11,6 +11,7 @@ using RoadDesigner.UI.Views;
 using RoadDesigner.UI.Services;
 using RoadDesigner.UI.ViewModels;
 using RoadDesigner.Core.Junctions;
+using RoadDesigner.Core.Corridor;
 
 static class Program
 {
@@ -25,6 +26,67 @@ static class Program
         {
             var grid=Children<DataGrid>(window).First(g=>g.Items.OfType<SectionComponent>().Any());var item=(SectionComponent)grid.Items[0];var view=(IEditableCollectionView)grid.Items;
             for(int i=0;i<20;i++){view.EditItem(item);item.Width=3.5+i*0.01;window.UpdateVisuals();window.UpdateLayout();if(!view.IsEditingItem)throw new Exception("Editor reset the active edit");view.CommitEdit();}
+        });
+        Test("Parking plan creates a zone from two picked stations and previews a different layout",()=>
+        {
+            var editor=new RoadEditor(road,"Parking");editor.Show();editor.UpdateLayout();
+            try{
+                Children<Button>(editor).Single(b=>Equals(b.Content,"+ Add parking zone")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(editor).Single();
+                var pick=plan.SelectPlanPoint??throw new Exception("The parking plan did not enter station picking");
+                pick(new(15,3));pick(new(55,3));
+                var first=editor.Model.Road.ParkingZones.Single();
+                if(first.Start!=15||first.End!=55||!first.Left||road.ParkingZones.Count!=0)
+                    throw new Exception("Parking picks did not produce an independent left-side trial zone");
+                var type=Children<ComboBox>(editor).Single(c=>c.Items.OfType<ParkingLayout>().Any());
+                type.SelectedItem=ParkingLayout.Perpendicular;
+                Children<Button>(editor).Single(b=>Equals(b.Content,"Update zone")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var updated=editor.Model.Road.ParkingZones.Single();
+                if(updated.Id!=first.Id||updated.Layout!=ParkingLayout.Perpendicular||
+                    !CorridorBuilder.Build(editor.Model.Road).Any(m=>m.Type==ComponentType.Parking))
+                    throw new Exception("The edited parking layout was not saved to the segment draft");
+            }finally{editor.Close();}
+        });
+        Test("Parking network selects a road in plan and sizes a zone from its stall count",()=>
+        {
+            var other=RoadJson.Clone(road);other.Id=Guid.NewGuid();other.Name="Second segment";other.Origin=new(0,40,0);
+            var window=new ParkingWindow([road,other],[]);window.Show();window.UpdateLayout();
+            try{
+                var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(window).Single();
+                if(plan.FitActiveRoad||plan.SelectPlanPoint?.Invoke(new(15,42))!=true)
+                    throw new Exception("The network click did not select the other road");
+                Children<Button>(window).Single(b=>Equals(b.Content,"+ Add parking zone")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                plan.SelectPlanPoint?.Invoke(new(15,3));
+                var changed=window.EditedRoads.Single();
+                var zone=changed.ParkingZones.Single();
+                if(changed.Id!=other.Id||zone.Start!=15||zone.RequestedStalls!=3||
+                    zone.End<37||zone.End>38||ParkingGeometry.StallCount(changed,zone)!=3)
+                    throw new Exception("The selected segment or calculated end is wrong");
+            }finally{window.Close();}
+        });
+        Test("An invalid parking draft allows switching segments and remains editable on return",()=>
+        {
+            var other=RoadJson.Clone(road);other.Id=Guid.NewGuid();other.Name="Second segment";other.Origin=new(0,40,0);
+            var window=new ParkingWindow([road,other],[]);window.Show();window.UpdateLayout();
+            try{
+                var plan=Children<RoadDesigner.UI.Controls.TechnicalPlan>(window).Single();
+                plan.SelectPlanPoint?.Invoke(new(15,2));
+                var add=Children<Button>(window).Single(b=>Equals(b.Content,"+ Add parking zone"));
+                add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                plan.SelectPlanPoint?.Invoke(new(15,3));
+                var count=(TextBox)Children<Label>(window).Single(l=>Equals(l.Content,"Stall count")).Target;
+                count.Text="5000";
+                var picker=Children<ComboBox>(window).Single(c=>c.Items.OfType<RoadDefinition>().Any());
+                picker.SelectedIndex=1;
+                if(((RoadDefinition)picker.SelectedItem).Id!=other.Id)throw new Exception("Invalid draft blocked switching roads");
+                add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                plan.SelectPlanPoint?.Invoke(new(20,3));
+                if(!window.EditedRoads.Any(r=>r.Id==other.Id&&r.ParkingZones.Count==1))
+                    throw new Exception("A valid zone could not be added on the other road");
+                picker.SelectedIndex=0;
+                if(count.Text!="5000"||window.EditedRoads.Single(r=>r.Id==road.Id).ParkingZones.Single().RequestedStalls!=3)
+                    throw new Exception("The invalid input or the last valid zone was lost");
+            }finally{window.Close();}
         });
         Test("Library stores independent snapshots",()=>
         {
@@ -82,6 +144,27 @@ static class Program
             var branch=RoadJson.Clone(trunk);branch.Id=Guid.NewGuid();branch.Name="Branch";branch.Alignment.Segments=[new(){Start=new(0,0),End=new(0,100)}];branch.Profile.Points=[new(){Station=0,Elevation=11},new(){Station=100,Elevation=12}];
             var editor=new JunctionEditor([trunk,branch],[],trunk.Id,branch.Id);editor.Show();editor.UpdateLayout();if(!editor.Rebuild()||editor.CurrentPlan?.Junctions.Single().ArmCount!=3)throw new Exception("No valid T preview");if(branch.Profile.Points[0].Elevation!=11||trunk.JunctionCuts.Count!=0)throw new Exception("Source road mutated");
             Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.Render);var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(editor);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));Directory.CreateDirectory("artifacts");using(var output=File.Create("artifacts/junction-preview.png"))encoder.Save(output);editor.Close();
+        });
+        Test("A new branch at a saved T junction previews four arms in one junction",()=>
+        {
+            var trunk=RoadJson.Clone(road);trunk.Id=Guid.NewGuid();
+            trunk.Alignment.Segments=[new(){Start=new(-100,0),End=new(100,0)}];
+            trunk.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=200,Elevation=10}];
+            var north=RoadJson.Clone(trunk);north.Id=Guid.NewGuid();north.Name="North";
+            north.Alignment.Segments=[new(){Start=new(0,0),End=new(0,100)}];
+            north.Profile.Points=[new(){Station=0,Elevation=10},new(){Station=100,Elevation=10}];
+            var south=RoadJson.Clone(north);south.Id=Guid.NewGuid();south.Name="South";
+            south.Alignment.Segments=[new(){Start=new(0,-100),End=new(0,0)}];
+            var saved=new JunctionDefinition{RoadAId=trunk.Id,RoadBId=north.Id,CurbRadius=3,Setback=5};
+            var editor=new JunctionEditor([trunk,north,south],[saved],trunk.Id,south.Id);
+            editor.Show();editor.UpdateLayout();
+            if(!editor.Rebuild()||editor.CurrentPlan?.Junctions.Single() is not { } plan||
+                plan.ArmCount!=4||plan.Definition.Id!=saved.Id||plan.Definition.CurbRadius!=3||
+                !plan.Definition.ContainsRoad(south.Id)||editor.DisplayedPreviewMeshCount==0)
+                throw new Exception("The added branch was not previewed with the saved intersection");
+            if(saved.AdditionalRoadIds.Count!=0||south.JunctionCuts.Count!=0)
+                throw new Exception("Preview mutated the source definitions");
+            editor.Close();
         });
         Test("Junction output choice is a draft until applied",()=>
         {

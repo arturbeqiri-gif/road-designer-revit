@@ -14,6 +14,10 @@ public sealed class TechnicalPlan:FrameworkElement
 {
     public event Action<Guid,double>? RoadPicked;
     public event Action<Guid>? JunctionPicked;
+    public event Action<Guid>? ParkingPicked;
+    public Func<V2,bool>? SelectPlanPoint { get; set; }
+    public bool FitActiveRoad { get; set; }
+    public Guid? SelectedParking { get; set; }
     public IReadOnlyList<RoadDefinition> Roads { get; set; } = [];
     public IReadOnlyList<JunctionDefinition> Junctions { get; set; } = [];
     public IReadOnlyList<(Guid Id,V2 Center,List<ComponentMesh> Meshes)> Patches { get; set; } = [];
@@ -26,7 +30,7 @@ public sealed class TechnicalPlan:FrameworkElement
     public void InvalidateRoad(Guid id)=>neighborMeshes.Remove(id);
     Guid selectedRoad;
     readonly List<(Point A,Point B,Rect Label,Guid Road,double Station)> hits=[];
-    readonly List<(StreamGeometry Shape,Brush Fill)> shapes=[];
+    readonly List<(StreamGeometry Shape,Brush Fill,Guid? Parking)> shapes=[];
     readonly List<(Point A,Point B,Guid Road,double Station,string Label,bool Edited,bool Trimmed)> sections=[];
     Rect bounds;
     double zoom=1;
@@ -44,18 +48,28 @@ public sealed class TechnicalPlan:FrameworkElement
         };
         MouseDown+=(_,e)=>{
             last=e.GetPosition(this);
-            if(e.ChangedButton==MouseButton.Left&&OpenAt(last))
+            if(e.ChangedButton==MouseButton.Left)
             {
-                e.Handled=true;return;
+                var world=screenToWorld.Transform(last);
+                if(SelectPlanPoint?.Invoke(new(world.X,-world.Y))==true||OpenParkingAt(world)||OpenAt(last)){
+                    e.Handled=true;return;
+                }
             }
             CaptureMouse();
         };
         MouseMove+=(_,e)=>{
             var p=e.GetPosition(this);
             if(IsMouseCaptured){pan+=p-last;last=p;InvalidateVisual();}
-            Cursor=IsMouseCaptured?Cursors.SizeAll:Pick(p)!=null||junctionHits.Any(j=>j.Bounds.Contains(p))?Cursors.Hand:Cursors.Arrow;
+            Cursor=IsMouseCaptured?Cursors.SizeAll:SelectPlanPoint!=null?Cursors.Cross:Pick(p)!=null||junctionHits.Any(j=>j.Bounds.Contains(p))?Cursors.Hand:Cursors.Arrow;
         };
         MouseUp+=(_,_)=>ReleaseMouseCapture();
+    }
+    bool OpenParkingAt(Point mapped)
+    {
+        if(ParkingPicked==null)return false;
+        foreach(var (shape,_,parking) in shapes)
+            if(parking is { } id&&shape.FillContains(mapped)){ParkingPicked.Invoke(id);return true;}
+        return false;
     }
     public bool OpenAt(Point p)
     {
@@ -90,12 +104,20 @@ public sealed class TechnicalPlan:FrameworkElement
         bounds=Rect.Empty;shapes.Clear();hits.Clear();sections.Clear();
         rails.Clear();markers.Clear();junctionHits.Clear();patchAreas.Clear();
         if(definition==null){AddMeshes(meshes,default);InvalidateVisual();return;}
+        Rect activeBounds=Rect.Empty;
         foreach(var r in Roads.Where(r=>r.Id!=definition.Id).Append(definition))
         {
             var shift=r.Origin.XY-definition.Origin.XY;
             Point Map(V2 point)=>new(point.X+shift.X,-point.Y-shift.Y);
             List<double> stations;
-            if(r.Id==definition.Id){AddMeshes(meshes,shift);stations=CorridorBuilder.Stations(r);}
+            if(r.Id==definition.Id){
+                if(FitActiveRoad){
+                    var contextBounds=bounds;
+                    bounds=Rect.Empty;AddMeshes(meshes,shift);activeBounds=bounds;
+                    bounds.Union(contextBounds);
+                }else AddMeshes(meshes,shift);
+                stations=CorridorBuilder.Stations(r);
+            }
             else{
                 if(!neighborMeshes.TryGetValue(r.Id,out var cached)){
                     cached=(CorridorBuilder.Build(r),CorridorBuilder.Stations(r));neighborMeshes.Add(r.Id,cached);
@@ -132,6 +154,7 @@ public sealed class TechnicalPlan:FrameworkElement
         foreach(var j in Junctions){
             var p=j.Center-definition.Origin.XY;markers.Add((new(p.X,-p.Y),j));
         }
+        if(FitActiveRoad&&!activeBounds.IsEmpty)bounds=activeBounds;
         InvalidateVisual();
     }
     void AddMeshes(IEnumerable<ComponentMesh> meshes,V2 shift,Guid? junction=null)
@@ -150,7 +173,8 @@ public sealed class TechnicalPlan:FrameworkElement
             shapes.Add((shape,mesh.Type switch{
                 ComponentType.TrafficLane=>Brushes.Gainsboro,ComponentType.Marking=>Brushes.White,
                 ComponentType.GreenStrip=>Brushes.DarkSeaGreen,ComponentType.Curb=>Brushes.SlateGray,
-                ComponentType.Gutter=>Brushes.LightSteelBlue,_=>Brushes.WhiteSmoke}));
+                ComponentType.Parking=>Brushes.PaleTurquoise,ComponentType.Gutter=>Brushes.LightSteelBlue,
+                _=>Brushes.WhiteSmoke},mesh.Type==ComponentType.Parking?mesh.ComponentId:null));
         }
         InvalidateVisual();
     }
@@ -168,7 +192,10 @@ public sealed class TechnicalPlan:FrameworkElement
             new Typeface("Segoe UI Semibold"),12,color,VisualTreeHelper.GetDpi(this).PixelsPerDip);
         dc.PushTransform(new MatrixTransform(transform));
         var line=new Pen(ink,.85/scale);
-        foreach(var (shape,fill) in shapes)dc.DrawGeometry(fill,fill==Brushes.White?null:line,shape);
+        foreach(var (shape,fill,parking) in shapes){
+            bool selectedZone=parking.HasValue&&parking==SelectedParking;
+            dc.DrawGeometry(selectedZone?Brushes.LightSkyBlue:fill,fill==Brushes.White?null:line,shape);
+        }
         dc.Pop();
         double length=Math.Pow(10,Math.Floor(Math.Log10(120/scale)));
         if(length*scale<24)length*=5;else if(length*scale<55)length*=2;

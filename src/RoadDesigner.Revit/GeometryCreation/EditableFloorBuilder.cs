@@ -43,12 +43,13 @@ public static class EditableFloorBuilder
 
     static ComponentMesh Slice(ComponentMesh source,int first,int last)
     {
+        if(source.ParkingRowStarts.Count>0)return SliceParking(source,first,last);
         bool patch=source.PatchTopVertexCount>0;
         int columns=patch?source.PatchTopVertexCount/source.RowStations.Count:2;
         int stride=patch?columns:4;
         var part=new ComponentMesh{Start=source.RowStations[first],End=source.RowStations[last],
             ComponentId=source.ComponentId,SourceComponentIds=source.SourceComponentIds,Component=source.Component,
-            Type=source.Type,Thickness=source.Thickness,Material=source.Material};
+            Type=source.Type,Thickness=source.Thickness,Material=source.Material,RequiresFloor=source.RequiresFloor};
         part.RowStations.AddRange(source.RowStations.GetRange(first,last-first+1));
         for(int row=first;row<=last;row++)
             for(int col=0;col<columns;col++)part.Vertices.Add(source.Vertices[row*stride+col]);
@@ -65,6 +66,27 @@ public static class EditableFloorBuilder
         for(int i=n-columns+1;i<n;i++)part.PatchBoundary.Add(i);
         for(int i=n-columns-1;i>=0;i-=columns)part.PatchBoundary.Add(i);
         for(int i=columns-2;i>0;i--)part.PatchBoundary.Add(i);
+        return part;
+    }
+
+    static ComponentMesh SliceParking(ComponentMesh source,int first,int last)
+    {
+        int from=source.ParkingRowStarts[first];
+        int after=last+1==source.ParkingRowStarts.Count?source.PatchTopVertexCount:source.ParkingRowStarts[last+1];
+        var part=new ComponentMesh{Component=source.Component,ComponentId=source.ComponentId,SourceComponentIds=source.SourceComponentIds,
+            Material=source.Material,Thickness=source.Thickness,Type=source.Type,PatchTopVertexCount=after-from,
+            Start=source.RowStations[first],End=source.RowStations[last]};
+        part.Vertices.AddRange(source.Vertices.GetRange(from,after-from));
+        part.RowStations.AddRange(source.RowStations.GetRange(first,last-first+1));
+        for(int row=first;row<=last;row++)part.ParkingRowStarts.Add(source.ParkingRowStarts[row]-from);
+        foreach(var (a,b,c) in source.Faces)
+        {
+            if(a<from||a>=after||b<from||b>=after||c<from||c>=after)continue;
+            part.Faces.Add((a-from,b-from,c-from));
+            part.SurfaceArea+=(source.Vertices[b]-source.Vertices[a]).Cross(source.Vertices[c]-source.Vertices[a]).Length/2;
+        }
+        part.PatchBoundary=part.ParkingRowStarts.Concat(part.ParkingRowStarts.Skip(1).Append(after-from)
+            .Select(i=>i-1).Reverse()).Distinct().ToList();
         return part;
     }
 

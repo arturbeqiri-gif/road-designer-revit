@@ -42,7 +42,8 @@ public static class RoadGeometryDeletion
     public static bool PrepareDirectShapeMigration(Document doc,RoadDefinition road)
     {
         if(road.GeometryMode!=GeometryMode.DirectShape)return false;
-        var floorIds=RoadStore.Owned(doc,road).Where(id=>doc.GetElement(id) is Floor).ToHashSet();
+        var required=road.GeneratedComponents.Where(c=>c.MustRemainFloor).Select(c=>c.UniqueId).ToHashSet();
+        var floorIds=RoadStore.Owned(doc,road).Where(id=>doc.GetElement(id) is Floor floor&&!required.Contains(floor.UniqueId)).ToHashSet();
         var components=road.GeneratedComponents.Where(c=>doc.GetElement(c.UniqueId) is { } e&&floorIds.Contains(e.Id)).Select(c=>c.ComponentId).ToHashSet();
         road.PreservedComponentIds.RemoveAll(components.Contains);return floorIds.Count>0;
     }

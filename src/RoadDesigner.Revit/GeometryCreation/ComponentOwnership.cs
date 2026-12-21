@@ -40,5 +40,5 @@ public static class ComponentOwnership
         if(element is Floor floor){entries.Add("TYPE:"+floor.GetTypeId().Value);var type=(FloorType)element.Document.GetElement(floor.GetTypeId());var layers=type.GetCompoundStructure()?.GetLayers();if(layers!=null)foreach(var layer in layers)entries.Add($"LAYER:{layer.Width.ToString("R",CultureInfo.InvariantCulture)}:{layer.MaterialId.Value}");}
         entries.Sort(StringComparer.Ordinal);return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",entries))));
     }
-    public static List<GeneratedComponent> Modified(Document doc,RoadDefinition road)=>road.GeneratedComponents.Where(r=>!road.PreservedComponentIds.Contains(r.ComponentId)&&doc.GetElement(r.UniqueId) is { } e&&(e is not Floor||road.GeometryMode==GeometryMode.EditableFloors)&&RoadId(e)==road.Id&&Signature(e)!=r.GeometrySignature).ToList();
+    public static List<GeneratedComponent> Modified(Document doc,RoadDefinition road)=>road.GeneratedComponents.Where(r=>!road.PreservedComponentIds.Contains(r.ComponentId)&&doc.GetElement(r.UniqueId) is { } e&&(e is not Floor||r.MustRemainFloor||road.GeometryMode==GeometryMode.EditableFloors)&&RoadId(e)==road.Id&&Signature(e)!=r.GeometrySignature).ToList();
 }
